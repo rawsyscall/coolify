@@ -37,6 +37,10 @@
             </section>
         </form>
 
+        @if (isInstanceAdmin())
+            <livewire:project.shared.move-to-team :environment="$environment" :key="'move-to-team-'.$environment->uuid" />
+        @endif
+
         @can('delete', $environment)
             <section
                 class="overflow-hidden rounded-[10px] border border-red-300 bg-red-50/80 dark:border-red-500/25 dark:bg-red-500/[0.06]">

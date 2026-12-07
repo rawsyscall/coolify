@@ -304,4 +304,7 @@
             You do not have permission to clone or move this resource. Contact a team administrator for access.
         </x-callout>
     @endcan
+    @if (isInstanceAdmin())
+        <livewire:project.shared.move-to-team :resource="$resource" :key="'move-to-team-'.$resource->uuid" />
+    @endif
 </div>
