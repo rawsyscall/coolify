@@ -3,7 +3,10 @@
 namespace App\Livewire\Team;
 
 use App\Enums\Role;
+use App\Models\Team;
 use App\Models\User;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Validation\Rule;
 use Livewire\Component;
 use Livewire\WithPagination;
 
@@ -19,11 +22,19 @@ class AdminView extends Component
 
     public int $perPage = 10;
 
+    public string $memberEmail = '';
+
+    public ?int $memberTeamId = null;
+
+    public string $memberRole = 'member';
+
     public function mount()
     {
         if (! isInstanceAdmin()) {
             return redirect()->route('dashboard');
         }
+
+        $this->memberEmail = auth()->user()->email;
     }
 
     public function updatedSearch(): void
@@ -59,6 +70,51 @@ class AdminView extends Component
         }
 
         $this->resetPage();
+    }
+
+    public function addToTeam()
+    {
+        if (! isInstanceAdmin()) {
+            return redirect()->route('dashboard');
+        }
+
+        $this->validate([
+            'memberEmail' => 'required|email',
+            'memberTeamId' => 'required|exists:teams,id',
+            'memberRole' => ['required', Rule::enum(Role::class)],
+        ]);
+
+        $user = User::where('email', strtolower($this->memberEmail))->first();
+        if (! $user) {
+            $this->addError('memberEmail', 'No user has this email address.');
+
+            return;
+        }
+
+        $team = Team::findOrFail($this->memberTeamId);
+        if ($team->members()->whereKey($user->id)->exists()) {
+            return $this->dispatch('error', 'This user is already a member of the team.');
+        }
+
+        if ($team->id === 0) {
+            $actorRole = $this->rootTeamRole(auth()->user());
+            if (! $actorRole || Role::from($this->memberRole)->gt($actorRole)) {
+                return $this->dispatch('error', 'You cannot grant a role higher than your own in the root team.');
+            }
+        }
+
+        $team->members()->attach($user->id, ['role' => $this->memberRole]);
+        Cache::forget("team:{$user->id}");
+        Cache::forget("user:{$user->id}:team:{$team->id}");
+        auditLog('ui.team_member.added', [
+            'team_id' => $team->id,
+            'member_id' => $user->id,
+            'member_name' => $user->name,
+            'role' => $this->memberRole,
+        ]);
+
+        $this->dispatch('success', 'User added to the team.');
+        $this->reset('memberEmail');
     }
 
     public function delete($id, $password, $selectedActions = [])
@@ -160,6 +216,8 @@ class AdminView extends Component
 
         return view('livewire.team.admin-view', [
             'users' => $users,
+            // shortcut: loads every team of the instance, switch to a searchable select when instances have thousands of teams
+            'teams' => Team::query()->orderBy('name')->get(['id', 'name']),
         ]);
     }
 }

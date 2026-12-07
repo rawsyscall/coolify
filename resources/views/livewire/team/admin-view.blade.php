@@ -5,6 +5,27 @@
 
     <x-team.settings-layout>
     <div class="application-settings-form">
+        <x-application.settings-section title="Add a user to a team">
+            <form wire:submit="addToTeam" class="grid gap-4">
+                <p class="text-xs text-fg-faint">The user gets access immediately. No invitation is sent.</p>
+                <div class="grid gap-4 lg:grid-cols-3">
+                    <x-forms.input id="memberEmail" type="email" label="Email address" required />
+                    <x-forms.listbox id="memberTeamId" label="Team" required placeholder="Select a team"
+                        :options="$teams->map(fn ($team) => ['value' => $team->id, 'label' => $team->name . ' (#' . $team->id . ')'])->all()" />
+                    <x-forms.listbox id="memberRole" label="Role" required :options="[
+                        ['value' => 'member', 'label' => 'Member'],
+                        ['value' => 'admin', 'label' => 'Admin'],
+                        ['value' => 'owner', 'label' => 'Owner'],
+                    ]" />
+                </div>
+                <div>
+                    <x-forms.button type="submit" wire:target="addToTeam" defaultClass="button button-highlighted">
+                        Add to team
+                    </x-forms.button>
+                </div>
+            </form>
+        </x-application.settings-section>
+
         <x-application.settings-section title="Instance users" flush>
             <form wire:submit.prevent="submitSearch"
                 class="flex flex-col gap-2 border-b border-neutral-200 p-3 sm:flex-row sm:items-center sm:justify-between dark:border-white/[0.08]">
