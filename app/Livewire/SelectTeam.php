@@ -44,7 +44,7 @@ class SelectTeam extends Component
     public function render(): View
     {
         return view('livewire.select-team', [
-            'teams' => auth()->user()->teams,
+            'teams' => auth()->user()->teamsInSwitcherOrder(),
         ])->layout('layouts.simple');
     }
 }

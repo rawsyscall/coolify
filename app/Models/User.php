@@ -19,6 +19,7 @@ use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notifiable;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Config;
@@ -317,7 +318,18 @@ class User extends Authenticatable implements PasskeyUser, SendsEmail
 
     public function teams()
     {
-        return $this->belongsToMany(Team::class)->withPivot('role', 'access');
+        return $this->belongsToMany(Team::class)->withPivot('role', 'access', 'position');
+    }
+
+    /**
+     * The teams of the user in the order that the user chose in the team switcher.
+     * A team that the user did not order yet comes last.
+     *
+     * @return Collection<int, Team>
+     */
+    public function teamsInSwitcherOrder(): Collection
+    {
+        return $this->teams->sortBy(fn (Team $team) => $team->pivot->position ?? PHP_INT_MAX)->values();
     }
 
     public function changelogReads()

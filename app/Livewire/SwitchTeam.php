@@ -37,4 +37,21 @@ class SwitchTeam extends Component
 
         return redirect()->route('dashboard');
     }
+
+    /**
+     * Saves the order of the teams in the switcher. The order belongs to the user: other members keep their own.
+     *
+     * @param  list<int>  $teamIds
+     */
+    public function reorderTeams(array $teamIds): void
+    {
+        $user = auth()->user();
+        $teamIds = array_map('intval', array_filter($teamIds, 'is_numeric'));
+        $ownTeamIds = array_values(array_unique(array_intersect($teamIds, $user->teams->modelKeys())));
+
+        foreach ($ownTeamIds as $position => $teamId) {
+            $user->teams()->updateExistingPivot($teamId, ['position' => $position]);
+        }
+        $user->unsetRelation('teams');
+    }
 }
