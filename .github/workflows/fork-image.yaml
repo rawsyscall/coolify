@@ -1,0 +1,74 @@
+name: Fork image
+
+# Builds the Coolify image of a fork and pushes it to ghcr.io/<owner>/coolify:<tag or branch>.
+# Push a tag such as 4.7.10-fork, or run the workflow by hand for a branch.
+# The upstream repository releases with release.yaml instead.
+
+on:
+  push:
+    tags:
+      - "*-fork*"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: fork-image-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  image:
+    name: Build and push image
+    if: ${{ github.repository != 'coollabsio/coolify' }}
+    permissions:
+      contents: read
+      packages: write # push the image to ghcr.io
+    runs-on: ubuntu-26.04 # https://github.com/actions/runner-images
+    timeout-minutes: 60
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Read the version, the commit date and hash, and the image name
+        id: args
+        run: |
+          {
+            echo "coolify=$(jq -r '.stable.coolify' release.json)"
+            echo "epoch=$(git log -1 --format=%ct)"
+            echo "created=$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ)"
+            echo "sha=$(git rev-parse HEAD)"
+            echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/coolify:${GITHUB_REF_NAME//\//-}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v4.4.1
+        with:
+          cache-binary: false
+
+      - name: Log in to ghcr.io
+        uses: docker/login-action@v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push the image
+        uses: docker/build-push-action@v7.4.0
+        with:
+          context: .
+          file: docker/production/Dockerfile
+          # shortcut: amd64 only, add linux/arm64 (as build.yaml does) when a server needs it
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.args.outputs.image }}
+          build-args: |
+            COOLIFY_VERSION=${{ steps.args.outputs.coolify }}
+            SOURCE_DATE_EPOCH=${{ steps.args.outputs.epoch }}
+            CREATED=${{ steps.args.outputs.created }}
+            GIT_SHA=${{ steps.args.outputs.sha }}
