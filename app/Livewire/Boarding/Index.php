@@ -304,7 +304,7 @@ class Index extends Component
 
         $this->validate();
 
-        if (Server::sshEndpointInUse($this->remoteServerHost, $this->remoteServerPort)) {
+        if (Server::sshEndpointInUse($this->remoteServerHost, $this->remoteServerPort, currentTeam()->id)) {
             return $this->dispatch('error', 'A server with this IP/Domain and SSH port already exists.');
         }
         $privateKeyId = $this->createdPrivateKey?->id ?? $this->selectedExistingPrivateKey;

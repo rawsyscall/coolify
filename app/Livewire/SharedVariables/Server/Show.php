@@ -25,7 +25,7 @@ class Show extends Component
     public function saveKey($data)
     {
         try {
-            $this->authorize('update', $this->server);
+            $this->authorize('updateSettings', $this->server);
 
             if (in_array($data['key'], ['COOLIFY_SERVER_UUID', 'COOLIFY_SERVER_NAME'])) {
                 throw new \Exception('Cannot create predefined variable.');
@@ -88,7 +88,7 @@ class Show extends Component
     {
         // Parse before the save, so that an invalid "# coolify:" line changes nothing and keeps the edited text.
         try {
-            $this->authorize('update', $this->server);
+            $this->authorize('updateSettings', $this->server);
             $variables = parseEnvDevView($this->variables, SharedEnvironmentVariable::DEV_VIEW_FLAG_DEFAULTS);
         } catch (\Throwable $e) {
             return handleError($e, $this);

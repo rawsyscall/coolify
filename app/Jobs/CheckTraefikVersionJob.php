@@ -42,6 +42,7 @@ class CheckTraefikVersionJob implements ShouldBeEncrypted, ShouldQueue
 
         // Query all servers with Traefik proxy that are reachable
         $servers = Server::whereNotNull('proxy')
+            ->whereNull('shared_from_server_id')
             ->whereProxyType(ProxyTypes::TRAEFIK->value)
             ->whereRelation('settings', 'is_reachable', true)
             ->whereRelation('settings', 'is_usable', true)

@@ -45,7 +45,7 @@ beforeEach(function () {
     $this->token = $token->plainTextToken;
 });
 
-test('server creation returns a consistent duplicate address response', function () {
+test('server creation rejects a duplicate address only inside the team', function () {
     $ownServer = Server::factory()->create([
         'ip' => '192.0.2.10',
         'team_id' => $this->team->id,
@@ -66,10 +66,10 @@ test('server creation returns a consistent duplicate address response', function
     $otherResponse = $this->withToken($this->token)->postJson('/api/v1/servers', $payload($otherServer));
 
     $ownResponse->assertBadRequest();
-    $otherResponse->assertBadRequest();
-    expect($ownResponse->json('message'))
-        ->toBe('A server with this IP/Domain and SSH port is already in use.')
-        ->toBe($otherResponse->json('message'));
+    expect($ownResponse->json('message'))->toBe('A server with this IP/Domain and SSH port is already in use.');
+    // Another team can have the same host. The response says nothing about that team.
+    $otherResponse->assertCreated();
+    expect(array_keys($otherResponse->json()))->toBe(['uuid']);
 });
 
 test('environment details applies the project view policy', function () {

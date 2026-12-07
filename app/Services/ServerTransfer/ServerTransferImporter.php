@@ -213,7 +213,7 @@ class ServerTransferImporter
         // A server that comes back replaces the archived copy that this instance kept from the first transfer.
         $archive = $preserveUuids ? $this->replaceableArchive($serverUuid, $teamId) : null;
         $uuidConflict = $archive === null && $preserveUuids && Server::withTrashed()->where('uuid', $serverUuid)->exists();
-        $ipConflict = Server::sshEndpointInUse($serverIp, $serverPort, $archive?->id);
+        $ipConflict = Server::sshEndpointInUse($serverIp, $serverPort, null, $archive?->id);
 
         if (! $dryRun) {
             $this->assertCanImport($serverUuid, $serverIp, $teamId, $preserveUuids, $serverPort);
@@ -533,7 +533,7 @@ class ServerTransferImporter
             default => "A server with UUID {$serverUuid} already exists on this instance. Delete/transfer it first, or import with preserve_uuids=false.",
         };
 
-        $ipExists = Server::sshEndpointInUse($serverIp, $serverPort, $archive?->id);
+        $ipExists = Server::sshEndpointInUse($serverIp, $serverPort, null, $archive?->id);
 
         return [
             [

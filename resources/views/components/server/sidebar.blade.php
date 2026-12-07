@@ -222,8 +222,11 @@
         ],
     ];
 
+    // A shared copy shows only what its team owns. The team of the source server manages the host.
+    $sharedCopyRoutes = ['server.show', 'server.advanced', 'server.resources', 'server.command', 'server.destinations', 'server.delete'];
     $serverMenuItems = collect($serverMenuItems)
         ->filter(fn (array $item): bool => $item['visible'] ?? true)
+        ->filter(fn (array $item): bool => ! $server->isShared() || in_array($item['route'], $sharedCopyRoutes, true))
         ->values();
     $groupedServerMenuItems = $serverMenuItems->groupBy('group');
 @endphp

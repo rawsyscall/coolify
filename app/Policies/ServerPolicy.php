@@ -67,9 +67,20 @@ class ServerPolicy
     }
 
     /**
-     * Determine whether the user can update the model.
+     * Determine whether the user can update the model. This covers the SSH connection and every host-level
+     * function, so it is denied for a shared copy (see manageHost).
      */
     public function update(User $user, Server $server): bool
+    {
+        return $this->manageHost($user, $server);
+    }
+
+    /**
+     * Determine whether the user can change what a team owns on its server record: the name, the description,
+     * the wildcard domain, the timezone, build and disk usage settings, destinations, and server variables.
+     * Also allowed on a shared copy.
+     */
+    public function updateSettings(User $user, Server $server): bool
     {
         return $user->isAdminOfTeam($server->team_id);
     }
@@ -81,7 +92,10 @@ class ServerPolicy
      */
     public function transfer(User $user, Server $server): bool
     {
-        return $user->roleInTeam($server->team_id) === 'owner';
+        // A shared host has records in several teams, and a transfer would move only one of them.
+        return $user->roleInTeam($server->team_id) === 'owner'
+            && ! $server->isShared()
+            && ! $server->sharedCopies()->exists();
     }
 
     /**
@@ -113,7 +127,7 @@ class ServerPolicy
      */
     public function manageProxy(User $user, Server $server): bool
     {
-        return $user->isAdminOfTeam($server->team_id);
+        return $this->manageHost($user, $server);
     }
 
     /**
@@ -121,7 +135,7 @@ class ServerPolicy
      */
     public function manageSentinel(User $user, Server $server): bool
     {
-        return $user->isAdminOfTeam($server->team_id);
+        return $this->manageHost($user, $server);
     }
 
     /**
@@ -129,7 +143,7 @@ class ServerPolicy
      */
     public function viewSentinel(User $user, Server $server): bool
     {
-        return $user->isAdminOfTeam($server->team_id);
+        return $this->manageHost($user, $server);
     }
 
     /**
@@ -137,7 +151,18 @@ class ServerPolicy
      */
     public function manageCaCertificate(User $user, Server $server): bool
     {
-        return $user->isAdminOfTeam($server->team_id);
+        return $this->manageHost($user, $server);
+    }
+
+    /**
+     * Determine whether the user can manage the host-level functions of the server: the proxy, Sentinel,
+     * Docker cleanup, patches, log drains, the CA certificate, and the SSH connection.
+     *
+     * For a shared copy these belong to the source server, so nobody manages them through the copy.
+     */
+    public function manageHost(User $user, Server $server): bool
+    {
+        return ! $server->isShared() && $user->isAdminOfTeam($server->team_id);
     }
 
     /**

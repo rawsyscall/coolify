@@ -45,7 +45,7 @@
                 'label' => 'Proxy',
                 'route' => 'server.proxy',
                 'active' => request()->routeIs('server.proxy', 'server.proxy.*'),
-                'visible' => $server->isFunctional() && ! $server->isSwarmWorker() && $server->canHostResources(),
+                'visible' => $server->isFunctional() && ! $server->isSwarmWorker() && $server->canHostResources() && ! $server->isShared(),
                 'warning' => $this->hasTraefikOutdated || $this->hasPendingProxyConfiguration,
             ],
             [

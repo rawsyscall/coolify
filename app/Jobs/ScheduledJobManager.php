@@ -762,6 +762,10 @@ class ScheduledJobManager implements ShouldQueue
 
     private function getDockerCleanupSkipReason(Server $server): ?string
     {
+        if ($server->isShared()) {
+            return 'shared_server';
+        }
+
         if (! $server->isFunctional()) {
             return 'server_not_functional';
         }

@@ -47,7 +47,8 @@ class SshMultiplexingHelper
 
     public static function serverSshConfiguration(Server $server): array
     {
-        $privateKey = PrivateKey::where('team_id', $server->team_id)->findOrFail($server->private_key_id);
+        // The key of a shared copy belongs to the team of its source server.
+        $privateKey = PrivateKey::where('team_id', $server->sharingSource()->team_id)->findOrFail($server->private_key_id);
 
         return [
             'sshKeyLocation' => $privateKey->getKeyLocation(),
@@ -573,9 +574,13 @@ class SshMultiplexingHelper
 
     /**
      * warn: connect also when the host key changed, and report it. enforce: refuse a changed host key. off: no check.
+     *
+     * A shared copy connects to the host of its source server with the SSH key of that server. So the source
+     * server decides the trust: its mode, its pinned key, and its pending key. The copy has none of its own.
      */
     public static function hostKeyCheckingMode(Server $server): string
     {
+        $server = $server->sharingSource();
         $mode = config('constants.ssh.host_key_checking');
         if (! in_array($mode, ['warn', 'enforce', 'off'], true)) {
             self::warnAboutUnknownHostKeyCheckingMode($mode);
@@ -620,6 +625,7 @@ class SshMultiplexingHelper
      */
     public static function noticeHostKeyMismatch(Server $server, ProcessResult $result): void
     {
+        $server = $server->sharingSource();
         $errorOutput = $result->errorOutput();
         $namesThisServer = str_contains($errorOutput, self::hostKeyAlias($server))
             || str_contains($errorOutput, '/known_hosts_'.$server->uuid.'_');
@@ -741,6 +747,7 @@ class SshMultiplexingHelper
      */
     public static function learnHostKey(Server $server, bool $evenIfUnreachable = false): void
     {
+        $server = $server->sharingSource();
         if (self::hostKeyCheckingMode($server) === 'off' || filled($server->settings->ssh_host_key) || ! $server->settings->exists) {
             return;
         }
@@ -775,7 +782,7 @@ class SshMultiplexingHelper
             }
             $server->settings->forceFill($pin)->syncOriginalAttributes(array_keys($pin));
             // An open multiplexed connection was made without the pinned key.
-            self::removeMuxFile($server);
+            self::removeMuxFilesOfHost($server);
         };
 
         $lock = Cache::lock('ssh_host_key_learn_'.$server->uuid, self::HOST_KEY_SCAN_MAX_CONNECT_TIMEOUT_SECONDS + 25);
@@ -831,10 +838,17 @@ class SshMultiplexingHelper
     {
         try {
             Cache::lock(self::connectionLockKey($server), config('constants.ssh.mux_lock_ttl'))
-                ->block(config('constants.ssh.mux_lock_timeout'), fn () => self::removeMuxFile($server));
+                ->block(config('constants.ssh.mux_lock_timeout'), fn () => self::removeMuxFilesOfHost($server));
         } catch (LockTimeoutException) {
-            self::removeMuxFile($server);
+            self::removeMuxFilesOfHost($server);
         }
+    }
+
+    /** The shared copies of a server have their own multiplexed connections to the same host. */
+    private static function removeMuxFilesOfHost(Server $server): void
+    {
+        self::removeMuxFile($server);
+        $server->sharedCopies()->get()->each(fn (Server $copy) => self::removeMuxFile($copy));
     }
 
     /** The key has the mode, so a failure of a warn mode scan does not stop an enforce mode scan for its longer retry time. */
@@ -845,6 +859,7 @@ class SshMultiplexingHelper
 
     private static function hostKeyOptions(Server $server): string
     {
+        $server = $server->sharingSource();
         self::loadSavedHostKeySettings($server);
         self::learnHostKey($server);
         $mode = self::hostKeyCheckingMode($server);

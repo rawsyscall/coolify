@@ -290,6 +290,13 @@ class ServerSetting extends Model
     /** @var list<string>|null */
     private static ?array $columnsWithoutPatchCheckResult = null;
 
+    /**
+     * Settings of a shared copy that always follow its source server, because they describe the host or its proxy.
+     */
+    public const INHERITED_ATTRIBUTES = [
+        'traefik_certificate_resolver', 'is_cloudflare_tunnel', 'public_ipv4', 'public_ipv6', 'server_role', 'is_build_server',
+    ];
+
     protected static function booted()
     {
         static::creating(function ($setting) {
@@ -335,6 +342,9 @@ class ServerSetting extends Model
                 if ($settings->is_sentinel_enabled) {
                     $settings->server->restartSentinel();
                 }
+            }
+            if ($settings->wasChanged(self::INHERITED_ATTRIBUTES) && $settings->server && ! $settings->server->isShared()) {
+                $settings->server->syncSharedCopies();
             }
         });
     }

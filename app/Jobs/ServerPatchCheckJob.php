@@ -58,7 +58,7 @@ class ServerPatchCheckJob implements ShouldBeEncrypted, ShouldQueue
     {
         try {
             $team = data_get($this->server, 'team');
-            if (! $team || $this->server->isTransferredAway()) {
+            if (! $team || $this->server->isTransferredAway() || $this->server->isShared()) {
                 return;
             }
 

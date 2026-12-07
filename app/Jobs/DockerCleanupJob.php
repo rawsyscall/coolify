@@ -105,10 +105,12 @@ class DockerCleanupJob implements ShouldBeEncrypted, ShouldQueue
             ]);
             $this->rememberExecution();
 
-            if (! $this->server->isFunctional()) {
+            if ($this->server->isShared() || ! $this->server->isFunctional()) {
                 $this->execution_log->update([
                     'status' => 'failed',
-                    'message' => 'Server is not functional (unreachable, unusable, or disabled)',
+                    'message' => $this->server->isShared()
+                        ? 'The server that shares this host runs the Docker cleanup'
+                        : 'Server is not functional (unreachable, unusable, or disabled)',
                     'finished_at' => Carbon::now()->toImmutable(),
                 ]);
 

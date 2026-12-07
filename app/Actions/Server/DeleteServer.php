@@ -125,7 +125,8 @@ class DeleteServer
 
     private function stopSentinel(Server $server): void
     {
-        if (! $server->settings?->is_sentinel_enabled || ! $server->isFunctional()) {
+        // The Sentinel on the host of a shared copy belongs to the source server.
+        if ($server->isShared() || ! $server->settings?->is_sentinel_enabled || ! $server->isFunctional()) {
             return;
         }
 

@@ -21,11 +21,11 @@
                     helper="Docker networks used to isolate and connect resources on this server." flush>
                     <x-slot:actions>
                         <div class="flex items-center gap-2">
-                            <x-forms.button canGate="update" :canResource="$server" wire:click="scan">
+                            <x-forms.button canGate="updateSettings" :canResource="$server" wire:click="scan">
                                 <x-reicon name="refresh" class="size-3.5" />
                                 Scan networks
                             </x-forms.button>
-                            @can('update', $server)
+                            @can('updateSettings', $server)
                                 <x-modal-input buttonTitle="+ Add" title="New Destination">
                                     <livewire:destination.new.docker :server_id="$server->id" />
                                 </x-modal-input>

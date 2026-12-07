@@ -17,7 +17,8 @@ class CheckProxy
     // It should return if the proxy should be started (true) or not (false)
     public function handle(Server $server, $fromUI = false): bool
     {
-        if (! $server->isFunctional()) {
+        // The source server manages the proxy of the host of a shared copy.
+        if ($server->isShared() || ! $server->isFunctional()) {
             return false;
         }
         if ($server->isBuildServer()) {

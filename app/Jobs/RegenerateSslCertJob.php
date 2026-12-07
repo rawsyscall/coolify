@@ -3,6 +3,7 @@
 namespace App\Jobs;
 
 use App\Helpers\SslHelper;
+use App\Models\Server;
 use App\Models\SslCertificate;
 use App\Models\Team;
 use App\Notifications\SslExpirationNotification;
@@ -33,7 +34,11 @@ class RegenerateSslCertJob implements ShouldBeEncrypted, ShouldQueue
         $query = SslCertificate::query();
 
         if ($this->server_id) {
-            $query->where('server_id', $this->server_id);
+            // The certificates on shared copies of the server are signed by the same CA.
+            $query->whereIn('server_id', [
+                $this->server_id,
+                ...Server::query()->where('shared_from_server_id', $this->server_id)->pluck('id'),
+            ]);
         }
 
         if (! $this->force_regeneration) {
@@ -46,7 +51,7 @@ class RegenerateSslCertJob implements ShouldBeEncrypted, ShouldQueue
 
         $query->cursor()->each(function ($certificate) use ($regenerated) {
             try {
-                $caCert = $certificate->server->sslCertificates()
+                $caCert = $certificate->server->sharingSource()->sslCertificates()
                     ->where('is_ca_certificate', true)
                     ->first();
 

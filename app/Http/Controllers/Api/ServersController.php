@@ -633,7 +633,7 @@ class ServersController extends Controller
         if (! $privateKey) {
             return response()->json(['message' => 'Private key not found.'], 404);
         }
-        if (ModelsServer::sshEndpointInUse($request->ip, $request->port)) {
+        if (ModelsServer::sshEndpointInUse($request->ip, $request->port, $teamId)) {
             return response()->json(['message' => 'A server with this IP/Domain and SSH port is already in use.'], 400);
         }
         if ($request->instant_validate) {
@@ -840,7 +840,7 @@ class ServersController extends Controller
         $newPort = $request->filled('port') ? (int) $request->input('port') : (int) $server->port;
         $endpointChanged = ModelsServer::normalizeIp($newIp) !== ModelsServer::normalizeIp($server->getRawOriginal('ip'))
             || $newPort !== (int) $server->port;
-        if ($endpointChanged && ModelsServer::sshEndpointInUse($newIp, $newPort, $server->id)) {
+        if ($endpointChanged && ModelsServer::sshEndpointInUse($newIp, $newPort, $teamId, $server->id)) {
             return response()->json(['message' => 'A server with this IP/Domain and SSH port is already in use.'], 400);
         }
         if ($request->instant_validate) {
@@ -1081,6 +1081,12 @@ class ServersController extends Controller
             auditLog('api.server.deleted', ['team_id' => $teamId, 'server_uuid' => $server->uuid, 'server_name' => $server->name, 'ip' => $server->ip, 'archive' => true]);
 
             return response()->json(['message' => 'Server deleted.']);
+        }
+        if ($server->sharedCopies()->exists()) {
+            return response()->json(['message' => 'This server is shared with other teams. Stop sharing it first.'], 422);
+        }
+        if ($server->isShared() && $removeSshKey) {
+            return response()->json(['message' => 'The SSH key of a shared server belongs to the team that shares it.'], 422);
         }
 
         $resources = $server->primaryResources();

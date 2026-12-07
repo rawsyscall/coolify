@@ -79,7 +79,7 @@ it('rejects a duplicate ip from the same team when adding a server', function ()
     expect(Server::where('ip', '1.2.3.4')->count())->toBe(1);
 });
 
-it('rejects a duplicate ip from another team without revealing the owner team', function () {
+it('adds a server with the IP of a server of another team', function () {
     $otherTeam = Team::factory()->create();
 
     Server::factory()->create([
@@ -91,38 +91,20 @@ it('rejects a duplicate ip from another team without revealing the owner team', 
         'private_keys' => collect([$this->privateKey]),
         'limit_reached' => false,
     ])
+        ->set('name', 'same-host')
         ->set('ip', '5.6.7.8')
         ->set('private_key_id', $this->privateKey->id)
         ->call('submit')
-        ->assertDispatched('error', 'A server with this IP/Domain and SSH port already exists.')
-        ->assertNotDispatched('error', 'A server with this IP/Domain is already in use by another team.');
+        ->assertNotDispatched('error');
 
-    expect(Server::where('ip', '5.6.7.8')->count())->toBe(1);
+    expect(Server::where('ip', '5.6.7.8')->orderBy('team_id')->pluck('team_id')->all())
+        ->toEqualCanonicalizing([$otherTeam->id, $this->team->id]);
 });
 
 it('allows adding ip that does not exist globally', function () {
     $foundServer = Server::whereIp('10.20.30.40')->first();
 
     expect($foundServer)->toBeNull();
-});
-
-it('enforces global uniqueness not just team-scoped', function () {
-    $otherTeam = Team::factory()->create();
-
-    Server::factory()->create([
-        'ip' => '9.8.7.6',
-        'team_id' => $otherTeam->id,
-    ]);
-
-    // Global check finds the server even though it belongs to another team
-    $foundServer = Server::whereIp('9.8.7.6')->first();
-    expect($foundServer)->not->toBeNull();
-
-    // Team-scoped check would miss it - this is why global check is needed
-    $teamScopedServer = Server::where('team_id', $this->team->id)
-        ->where('ip', '9.8.7.6')
-        ->first();
-    expect($teamScopedServer)->toBeNull();
 });
 
 it('adds a server with the IP of another server and a different SSH port', function () {
@@ -147,7 +129,7 @@ it('adds a server with the IP of another server and a different SSH port', funct
     expect(Server::where('ip', '1.2.3.4')->orderBy('port')->pluck('port')->all())->toBe([22, 2222]);
 });
 
-it('rejects a server with the IP and SSH port of a server of another team', function () {
+it('adds a server with the IP and SSH port of a server of another team', function () {
     Server::factory()->create([
         'ip' => '5.6.7.8',
         'port' => 2222,
@@ -158,13 +140,14 @@ it('rejects a server with the IP and SSH port of a server of another team', func
         'private_keys' => collect([$this->privateKey]),
         'limit_reached' => false,
     ])
+        ->set('name', 'same-endpoint')
         ->set('ip', '5.6.7.8')
         ->set('port', 2222)
         ->set('private_key_id', $this->privateKey->id)
         ->call('submit')
-        ->assertDispatched('error', 'A server with this IP/Domain and SSH port already exists.');
+        ->assertNotDispatched('error');
 
-    expect(Server::where('ip', '5.6.7.8')->count())->toBe(1);
+    expect(Server::where('ip', '5.6.7.8')->where('team_id', $this->team->id)->value('port'))->toBe(2222);
 });
 
 it('rejects changing the SSH port of a server to the endpoint of another server', function () {
@@ -214,12 +197,13 @@ it('creates a server through the API with the IP of another server and a differe
     expect(Server::where('ip', '1.2.3.4')->orderBy('port')->pluck('port')->all())->toBe([22, 2222]);
 });
 
-it('rejects an API update to the IP and SSH port of another server', function () {
+it('rejects an API update to the IP and SSH port of another server of the team', function () {
     Auth::forgetGuards();
     Server::factory()->create([
         'ip' => '1.2.3.4',
         'port' => 2222,
-        'team_id' => Team::factory()->create()->id,
+        'team_id' => $this->team->id,
+        'private_key_id' => $this->privateKey->id,
     ]);
     $server = Server::factory()->create([
         'ip' => '9.9.9.9',
@@ -236,4 +220,21 @@ it('rejects an API update to the IP and SSH port of another server', function ()
     $this->withToken($this->token)->patchJson('/api/v1/servers/'.$server->uuid, ['ip' => '1.2.3.4'])
         ->assertCreated();
     expect($server->fresh()->ip)->toBe('1.2.3.4');
+});
+
+it('creates a server through the API with the IP and SSH port of a server of another team', function () {
+    Auth::forgetGuards();
+    Server::factory()->create([
+        'ip' => '1.2.3.4',
+        'port' => 22,
+        'team_id' => Team::factory()->create()->id,
+    ]);
+
+    $this->withToken($this->token)->postJson('/api/v1/servers', [
+        'name' => 'same-host',
+        'ip' => '1.2.3.4',
+        'private_key_uuid' => $this->privateKey->uuid,
+    ])->assertCreated();
+
+    expect(Server::where('ip', '1.2.3.4')->where('team_id', $this->team->id)->exists())->toBeTrue();
 });

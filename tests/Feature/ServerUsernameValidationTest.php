@@ -220,10 +220,14 @@ it('does not disclose another team through the duplicate server IP message', fun
     Server::factory()->create(['team_id' => $this->team->id, 'ip' => '192.0.2.40']);
     Server::factory()->create(['team_id' => $foreignTeam->id, 'ip' => '192.0.2.41']);
 
-    foreach (['192.0.2.40', '192.0.2.41'] as $ip) {
-        Livewire::test(ByIp::class, ['private_keys' => collect([$this->privateKey])])
-            ->set('ip', $ip)
-            ->call('submit')
-            ->assertDispatched('error', 'A server with this IP/Domain and SSH port already exists.');
-    }
+    Livewire::test(ByIp::class, ['private_keys' => collect([$this->privateKey])])
+        ->set('ip', '192.0.2.40')
+        ->call('submit')
+        ->assertDispatched('error', 'A server with this IP/Domain and SSH port already exists.');
+
+    // The server of the other team does not count: this team can add the same host.
+    Livewire::test(ByIp::class, ['private_keys' => collect([$this->privateKey])])
+        ->set('ip', '192.0.2.41')
+        ->call('submit')
+        ->assertNotDispatched('error', 'A server with this IP/Domain and SSH port already exists.');
 });

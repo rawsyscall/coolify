@@ -60,9 +60,9 @@
                     <x-application.settings-section id="server-connection-section" title="Connection"
                         helper="Configure how Coolify identifies and connects to this server.">
                         <div class="grid gap-4 sm:grid-cols-2">
-                            <x-forms.input canGate="update" :canResource="$server" id="name" label="Name"
+                            <x-forms.input canGate="updateSettings" :canResource="$server" id="name" label="Name"
                                 required :disabled="$isValidating" />
-                            <x-forms.input canGate="update" :canResource="$server" id="description"
+                            <x-forms.input canGate="updateSettings" :canResource="$server" id="description"
                                 label="Description" :disabled="$isValidating" />
                         </div>
 
@@ -88,8 +88,8 @@
                                 :options="collect($this->timezones)->map(fn ($timezone) => [
                                     'value' => $timezone,
                                     'label' => $timezone,
-                                ])->all()" :disabled="$isValidating" canGate="update" :canResource="$server" />
-                            <x-forms.input canGate="update" :canResource="$server"
+                                ])->all()" :disabled="$isValidating" canGate="updateSettings" :canResource="$server" />
+                            <x-forms.input canGate="updateSettings" :canResource="$server"
                                 placeholder="https://example.com" id="wildcardDomain" label="Wildcard domain"
                                 helper="New resources can receive generated subdomains from this domain."
                                 :disabled="$isValidating" />

@@ -11,6 +11,13 @@
         <x-server.sidebar :server="$server" activeMenu="general" />
         <div class="w-full min-w-0">
             {{-- Outside the layout switch, so that the localhost server shows it too. --}}
+            @if ($server->isShared())
+                <x-callout type="info" title="Shared server" class="mb-4">
+                    Another team shares this server with your team. That team manages the SSH connection, the proxy,
+                    Sentinel, Docker cleanup, and patches. Your team has its own name, wildcard domain, timezone,
+                    advanced settings, destinations, and resources here.
+                </x-callout>
+            @endif
             @if (filled($server->settings->ssh_host_key_pending))
                 <x-callout type="danger" title="The SSH host key of this server changed" class="mb-4">
                     The server sent a host key that does not match the key that Coolify trusts. Check it on the
@@ -93,7 +100,7 @@
                             @endif
                         </x-slot:badges>
                         <x-slot:actions>
-                            @if ($hasLinkableCloudProviders)
+                            @if ($hasLinkableCloudProviders && ! $server->isShared())
                                 <div x-data="{ open: false }" class="relative" @click.outside="open = false">
                                     <button type="button" class="button" @click="open = !open">
                                         <x-reicon name="plus" class="size-3.5" />
@@ -150,7 +157,7 @@
                                 </div>
                             @endif
 
-                            @if ($server->canBeValidated())
+                            @if ($server->canBeValidated() && ! $server->isShared())
                                 <x-process-dialog closeWithX mobileFullscreen size="xl" :open="$isValidating"
                                     x-on:background-validation-finished.window="processDialogOpen = false">
                                     <x-slot:title>Validate and configure</x-slot:title>
@@ -224,9 +231,9 @@
                         @include('livewire.server.partials.force-disabled-callout')
 
                         <div class="grid gap-4 sm:grid-cols-2">
-                            <x-forms.input canGate="update" :canResource="$server" id="name" label="Name"
+                            <x-forms.input canGate="updateSettings" :canResource="$server" id="name" label="Name"
                                 required :disabled="$isValidating" />
-                            <x-forms.input canGate="update" :canResource="$server" id="description"
+                            <x-forms.input canGate="updateSettings" :canResource="$server" id="description"
                                 label="Description" :disabled="$isValidating" />
                         </div>
 
@@ -252,9 +259,9 @@
                                 :options="collect($this->timezones)->map(fn ($timezone) => [
                                     'value' => $timezone,
                                     'label' => $timezone,
-                                ])->all()" :disabled="$isValidating" canGate="update" :canResource="$server" />
+                                ])->all()" :disabled="$isValidating" canGate="updateSettings" :canResource="$server" />
                             @if (!$isSwarmWorker && $serverRole !== 'build')
-                                <x-forms.input canGate="update" :canResource="$server"
+                                <x-forms.input canGate="updateSettings" :canResource="$server"
                                     placeholder="https://example.com" id="wildcardDomain" label="Wildcard domain"
                                     helper="New resources can receive generated subdomains from this domain."
                                     :disabled="$isValidating" />
@@ -317,7 +324,7 @@
                                     @endif
                                 @endif
                             @endif
-                            <x-forms.button type="button" wire:click="refreshServerMetadata"
+                            <x-forms.button type="button" wire:click="refreshServerMetadata" canGate="update" :canResource="$server"
                                 :disabled="! $server->isFunctional() && ! $canRefreshProvider"
                                 :tooltip="$server->isFunctional() || $canRefreshProvider ? null : 'Validate the connection first.'">
                                 <x-reicon name="refresh" class="size-3.5" />
@@ -361,6 +368,9 @@
                         </x-application.settings-section>
                     @endif
                 </form>
+            @endif
+            @if (isInstanceAdmin() && ! $server->isShared())
+                <livewire:server.sharing :server="$server" :key="'sharing-'.$server->uuid" />
             @endif
         </div>
     </div>

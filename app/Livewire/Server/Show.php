@@ -250,6 +250,11 @@ class Show extends Component
     private function syncData(bool $toModel = false): void
     {
         if ($toModel) {
+            if ($this->server->isShared()) {
+                $this->saveSharedCopy();
+
+                return;
+            }
             $this->validate();
             $this->ip = Server::normalizeIp($this->ip);
             if ($this->server->isTransferredAway() && $this->connectionFieldsChanged()) {
@@ -261,7 +266,7 @@ class Show extends Component
             // Check only a changed IP or port, so that an old duplicate does not block saving other fields.
             $endpointChanged = $this->ip !== Server::normalizeIp($this->server->getRawOriginal('ip'))
                 || (int) $this->port !== (int) $this->server->port;
-            if ($endpointChanged && Server::sshEndpointInUse($this->ip, $this->port, $this->server->id)) {
+            if ($endpointChanged && Server::sshEndpointInUse($this->ip, $this->port, $this->server->team_id, $this->server->id)) {
                 $this->ip = $this->server->ip;
                 $this->port = $this->server->port;
                 throw new \Exception('A server with this IP/Domain and SSH port already exists.');
@@ -332,6 +337,27 @@ class Show extends Component
             $this->serverTimezone = $this->server->settings->server_timezone;
             $this->isValidating = $this->server->is_validating ?? false;
         }
+    }
+
+    /**
+     * A shared copy saves only what its team owns. The connection and the host settings follow the source server.
+     */
+    private function saveSharedCopy(): void
+    {
+        $this->validate(array_intersect_key($this->rules(), array_flip(['name', 'description', 'wildcardDomain', 'serverTimezone'])));
+        if (! validate_timezone($this->serverTimezone)) {
+            $this->serverTimezone = $this->server->settings->server_timezone;
+            throw new \Exception('Invalid timezone.');
+        }
+
+        $this->server->update(['name' => $this->name, 'description' => $this->description]);
+        $this->server->settings->wildcard_domain = $this->wildcardDomain;
+        $this->server->settings->server_timezone = $this->serverTimezone;
+        $changedFields = auditChangedFields($this->server->settings);
+        $this->server->settings->save();
+        $this->auditSettingsUpdate($changedFields);
+        // Show the stored values again in the fields that a shared copy cannot change.
+        $this->syncData();
     }
 
     private function connectionFieldsChanged(): bool
@@ -609,7 +635,7 @@ class Show extends Component
     public function instantSave()
     {
         try {
-            $this->authorize('update', $this->server);
+            $this->authorize('updateSettings', $this->server);
             $this->syncData(true);
         } catch (\Throwable $e) {
             return handleError($e, $this);
@@ -919,7 +945,7 @@ class Show extends Component
     public function submit()
     {
         try {
-            $this->authorize('update', $this->server);
+            $this->authorize('updateSettings', $this->server);
             $this->syncData(true);
             $this->dispatch('success', 'Server settings updated.');
         } catch (\Throwable $e) {

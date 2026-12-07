@@ -72,7 +72,7 @@ class Docker extends Component
     {
         try {
             $isSwarm = $this->selectedServer->isSwarm();
-            $this->authorize('update', $this->selectedServer);
+            $this->authorize('updateSettings', $this->selectedServer);
             $this->validate();
             if ($isSwarm) {
                 $found = $this->selectedServer->swarmDockers()->where('network', $this->network)->first();

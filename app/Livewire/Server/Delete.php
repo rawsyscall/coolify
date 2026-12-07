@@ -72,6 +72,15 @@ class Delete extends Component
 
                 return;
             }
+            if ($this->server->sharedCopies()->exists()) {
+                $this->dispatch('error', 'This server is shared with other teams. Stop sharing it first.');
+
+                return;
+            }
+            // The SSH key of a shared copy belongs to the source server, which still uses it.
+            if ($this->server->isShared()) {
+                $this->remove_ssh_key = false;
+            }
             $resources = $this->server->primaryResources();
             if ($resources->isNotEmpty() && ! $this->force_delete_resources) {
                 $this->dispatch('error', 'Server has defined resources. Please delete them first or select "Delete all resources".');
@@ -170,7 +179,7 @@ class Delete extends Component
 
         $canDeleteFromProvider = ! $this->server->isTransferredAway();
 
-        if ($canDeleteFromProvider && $this->server->definedResources()->isEmpty() && AuthorizedKeys::canRunOn($this->server)) {
+        if ($canDeleteFromProvider && ! $this->server->isShared() && $this->server->definedResources()->isEmpty() && AuthorizedKeys::canRunOn($this->server)) {
             $checkboxes[] = [
                 'id' => 'remove_ssh_key',
                 'label' => 'Remove the public key of this server\'s SSH key from ~/.ssh/authorized_keys on the server',

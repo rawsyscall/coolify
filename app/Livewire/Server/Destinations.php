@@ -29,7 +29,7 @@ class Destinations extends Component
 
     public function add($name)
     {
-        $this->authorize('update', $this->server);
+        $this->authorize('updateSettings', $this->server);
         if ($this->server->isSwarm()) {
             $found = $this->server->swarmDockers()->where('network', $name)->first();
             if ($found) {
@@ -64,7 +64,7 @@ class Destinations extends Component
     public function scan()
     {
         try {
-            $this->authorize('update', $this->server);
+            $this->authorize('updateSettings', $this->server);
         } catch (\Throwable $e) {
             return handleError($e, $this);
         }

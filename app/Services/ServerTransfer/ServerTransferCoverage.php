@@ -197,6 +197,7 @@ final class ServerTransferCoverage
             'digitalocean_droplet_status' => self::RUNTIME, 'hostinger_virtual_machine_status' => self::RUNTIME,
             'server_metadata' => 'Facts about the host and the transfer state of the source; the target collects its own.',
             'canvas_position' => 'Place of the server on the servers canvas of the source; the target places it with its own servers.',
+            'shared_from_server_id' => 'A server that is shared between teams cannot be transferred (ServerPolicy::transfer).',
         ],
         ServerSetting::class => [
             'server_id' => self::LINKED, 'is_reachable' => self::RUNTIME, 'is_usable' => self::RUNTIME, 'force_disabled' => self::RUNTIME,

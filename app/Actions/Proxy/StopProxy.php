@@ -14,6 +14,9 @@ class StopProxy
 
     public function handle(Server $server, bool $forceStop = true, int $timeout = 30, bool $restarting = false)
     {
+        if ($server->isShared()) {
+            return;
+        }
         try {
             $containerName = $server->isSwarm() ? 'coolify-proxy_traefik' : 'coolify-proxy';
             $server->proxy->status = 'stopping';

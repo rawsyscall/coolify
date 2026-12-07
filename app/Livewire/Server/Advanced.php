@@ -73,7 +73,7 @@ class Advanced extends Component
     public function instantSave()
     {
         try {
-            $this->authorize('update', $this->server);
+            $this->authorize('updateSettings', $this->server);
             $this->syncData(true);
             $this->dispatch('success', 'Server updated.');
         } catch (\Throwable $e) {
@@ -88,7 +88,7 @@ class Advanced extends Component
                 $this->serverDiskUsageCheckFrequency = $this->server->settings->getOriginal('server_disk_usage_check_frequency');
                 throw new \Exception('Invalid Cron / Human expression for Disk Usage Check Frequency.');
             }
-            $this->authorize('update', $this->server);
+            $this->authorize('updateSettings', $this->server);
             $this->syncData(true);
             $this->dispatch('success', 'Server updated.');
         } catch (\Throwable $e) {

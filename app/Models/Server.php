@@ -36,11 +36,13 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\Relations\MorphMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Http\Exceptions\ThrottleRequestsException;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
@@ -178,6 +180,11 @@ class Server extends BaseModel
      */
     private static ?array $identityMapCache = null;
 
+    /**
+     * Columns of a shared copy that always follow its source server: the SSH connection and the proxy of the host.
+     */
+    public const INHERITED_ATTRIBUTES = ['ip', 'user', 'port', 'private_key_id', 'proxy'];
+
     protected $appends = ['is_coolify_host'];
 
     protected static function booted()
@@ -206,6 +213,9 @@ class Server extends BaseModel
             } elseif ($server->wasChanged(['user', 'ip', 'port'])) {
                 // An open multiplexed connection keeps the old user and host until it is closed.
                 SshMultiplexingHelper::removeMuxFile($server);
+            }
+            if (! $server->isShared() && $server->wasChanged(self::INHERITED_ATTRIBUTES)) {
+                $server->syncSharedCopies();
             }
         });
         static::created(function ($server) {
@@ -1624,7 +1634,8 @@ $siteAddress {
         return ! $this->isBuildServer()
             && ! $this->isSwarm()
             && ! $this->isForceDisabled()
-            && ! $this->isTransferredAway();
+            && ! $this->isTransferredAway()
+            && ! $this->isShared();
     }
 
     public function isMetricsEnabled(): bool
@@ -2143,12 +2154,15 @@ $siteAddress {
     }
 
     /**
-     * Whether a server of any team already uses this SSH endpoint. The port is part of the endpoint,
+     * Whether a server of the team already uses this SSH endpoint. The port is part of the endpoint,
      * so servers behind one NAT address with different forwarded SSH ports are different servers.
+     * Other teams can add the same host: each team gets its own server record for it.
+     * A null team checks the servers of every team (a transfer import takes over the whole host).
      */
-    public static function sshEndpointInUse(?string $ip, int|string|null $port, ?int $exceptServerId = null): bool
+    public static function sshEndpointInUse(?string $ip, int|string|null $port, ?int $teamId, ?int $exceptServerId = null): bool
     {
         return self::query()
+            ->when($teamId !== null, fn ($query) => $query->where('team_id', $teamId))
             ->where('ip', self::normalizeIp($ip))
             ->where('port', (int) ($port ?? 22))
             ->when($exceptServerId !== null, fn ($query) => $query->whereKeyNot($exceptServerId))
@@ -2249,6 +2263,57 @@ $siteAddress {
     public function team()
     {
         return $this->belongsTo(Team::class);
+    }
+
+    /**
+     * The server of another team that manages the host of this shared copy.
+     */
+    public function sharedFrom(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'shared_from_server_id');
+    }
+
+    /**
+     * The records that other teams have for the host of this server.
+     */
+    public function sharedCopies(): HasMany
+    {
+        return $this->hasMany(self::class, 'shared_from_server_id');
+    }
+
+    /**
+     * A shared copy is the record of a team for a host that a server of another team manages.
+     * It follows the SSH connection and the proxy of that server (INHERITED_ATTRIBUTES), and the host-level
+     * functions (proxy, Sentinel, Docker cleanup, patches, log drains, CA certificate) run only on that server.
+     * The copy keeps its own name, settings, destinations, and resources.
+     */
+    public function isShared(): bool
+    {
+        return $this->shared_from_server_id !== null;
+    }
+
+    /**
+     * The server that manages the host: the source of a shared copy, or this server.
+     */
+    public function sharingSource(): self
+    {
+        return $this->sharedFrom ?? $this;
+    }
+
+    /**
+     * Copy the inherited columns and settings of this server to its shared copies.
+     */
+    public function syncSharedCopies(): void
+    {
+        $attributes = Arr::only($this->getAttributes(), self::INHERITED_ATTRIBUTES);
+        $settings = Arr::only($this->settings?->getAttributes() ?? [], ServerSetting::INHERITED_ATTRIBUTES);
+
+        $this->sharedCopies()->with('settings')->get()->each(function (self $copy) use ($attributes, $settings) {
+            // Raw attributes keep the stored form of the proxy JSON, and save() runs the hooks that drop
+            // the SSH host key and the multiplexed connection of an old address.
+            $copy->setRawAttributes([...$copy->getAttributes(), ...$attributes])->save();
+            $copy->settings?->setRawAttributes([...$copy->settings->getAttributes(), ...$settings])->save();
+        });
     }
 
     /**
@@ -2676,6 +2741,10 @@ $siteAddress {
      */
     public function recordHostKeyMismatch(?string $sshErrorOutput = null): bool
     {
+        // The source server holds the pinned and the pending key of the host, and its team trusts a new key.
+        if ($this->isShared()) {
+            return $this->sharedFrom->recordHostKeyMismatch($sshErrorOutput);
+        }
         $settings = $this->settings;
         if (filled($settings->ssh_host_key_pending) && preg_match_all('/SHA256:[A-Za-z0-9+\/]+/', (string) $sshErrorOutput, $matches) > 0) {
             $pendingFingerprints = array_map(fn (string $fingerprint) => strtok($fingerprint, ' '), ServerSetting::sshHostKeyFingerprints($settings->ssh_host_key_pending));
@@ -3009,6 +3078,10 @@ $siteAddress {
      */
     public function ensureCaCertificate(): ?SslCertificate
     {
+        if ($this->isShared()) {
+            return $this->sharedFrom->ensureCaCertificate();
+        }
+
         $caCertificate = $this->sslCertificates()->where('is_ca_certificate', true)->first();
         if ($caCertificate) {
             return $caCertificate;
@@ -3021,6 +3094,10 @@ $siteAddress {
 
     public function generateCaCertificate()
     {
+        if ($this->isShared()) {
+            return $this->sharedFrom->generateCaCertificate();
+        }
+
         try {
             SslHelper::generateSslCertificate(
                 commonName: 'Coolify CA Certificate',

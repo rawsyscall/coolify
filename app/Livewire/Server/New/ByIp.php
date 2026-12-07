@@ -146,7 +146,7 @@ class ByIp extends Component
         try {
             $this->authorize('create', Server::class);
             $this->ip = Server::normalizeIp($this->ip);
-            if (Server::sshEndpointInUse($this->ip, $this->port)) {
+            if (Server::sshEndpointInUse($this->ip, $this->port, currentTeam()->id)) {
                 return $this->dispatch('error', 'A server with this IP/Domain and SSH port already exists.');
             }
 

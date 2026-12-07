@@ -70,7 +70,8 @@
             <span>{{ $serverReady ? 'Ready' : 'Unavailable' }}</span>
         </a>
         @if ($server->proxySet())
-            <a href="{{ route('server.proxy', ['server_uuid' => $server->uuid]) }}" {{ wireNavigate() }}
+            {{-- A shared copy shows the proxy status of the host, but its team has no proxy page. --}}
+            <a href="{{ route($server->isShared() ? 'server.show' : 'server.proxy', ['server_uuid' => $server->uuid]) }}" {{ wireNavigate() }}
                 class="listbox-option gap-2.5!" @click="open = false" role="menuitem">
                 <span @class([
                     'size-1.5 shrink-0 rounded-full',
