@@ -20,12 +20,13 @@ class ServerPolicy
     }
 
     /**
-     * Determine whether the user can view the model.
+     * Determine whether the user can view the model. A member of a team with a shared copy sees the source
+     * server only on a host-level page that the copy has the permission for (Server::forHostPage()).
      */
     public function view(User $user, Server $server): bool
     {
         return $user->teams->contains('id', $server->team_id)
-            || $this->sharedWith($user, $server, ServerSharePermission::Manage, asAdmin: false);
+            || ($server->hostPagePermission !== null && $this->sharedWith($user, $server, $server->hostPagePermission, asAdmin: false));
     }
 
     /**
@@ -133,7 +134,7 @@ class ServerPolicy
      */
     public function manageProxy(User $user, Server $server): bool
     {
-        return $this->manageHost($user, $server);
+        return $this->manageHost($user, $server, ServerSharePermission::Proxy);
     }
 
     /**
@@ -141,7 +142,7 @@ class ServerPolicy
      */
     public function manageSentinel(User $user, Server $server): bool
     {
-        return $this->manageHost($user, $server);
+        return $this->manageHost($user, $server, ServerSharePermission::Sentinel);
     }
 
     /**
@@ -149,7 +150,7 @@ class ServerPolicy
      */
     public function viewSentinel(User $user, Server $server): bool
     {
-        return $this->manageHost($user, $server);
+        return $this->manageHost($user, $server, ServerSharePermission::Sentinel);
     }
 
     /**
@@ -157,24 +158,26 @@ class ServerPolicy
      */
     public function manageCaCertificate(User $user, Server $server): bool
     {
-        return $this->manageHost($user, $server);
+        return $this->manageHost($user, $server, ServerSharePermission::CaCertificate);
     }
 
     /**
      * Determine whether the user can manage the host-level functions of the server: the proxy, Sentinel,
      * Docker cleanup, patches, log drains, the CA certificate, and the SSH connection.
      *
-     * A shared copy never manages them: its team works on the source server (Server::managedHost()) when the
-     * copy has the manage permission. So the admins of such a team are allowed on the source server.
+     * A shared copy never manages them. Its team works on the source server, on the pages that the copy has
+     * a permission for: so the admins of such a team are allowed on the source server, but only for that
+     * function. The function is the argument, or the page that the server was loaded for (Server::forHostPage()).
      */
-    public function manageHost(User $user, Server $server): bool
+    public function manageHost(User $user, Server $server, ?ServerSharePermission $permission = null): bool
     {
         if ($server->isShared()) {
             return false;
         }
+        $permission ??= $server->hostPagePermission;
 
         return $user->isAdminOfTeam($server->team_id)
-            || $this->sharedWith($user, $server, ServerSharePermission::Manage, asAdmin: true);
+            || ($permission !== null && $permission->managesHost() && $this->sharedWith($user, $server, $permission, asAdmin: true));
     }
 
     /**
@@ -183,7 +186,7 @@ class ServerPolicy
     public function viewSecurity(User $user, Server $server): bool
     {
         return $user->isAdminOfTeam($server->team_id)
-            || $this->sharedWith($user, $server, ServerSharePermission::Manage, asAdmin: true);
+            || $this->sharedWith($user, $server, ServerSharePermission::Patches, asAdmin: true);
     }
 
     /**

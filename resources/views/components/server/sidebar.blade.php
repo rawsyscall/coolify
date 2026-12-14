@@ -2,7 +2,7 @@
 
 @php
     // The team opens pages with its own record of the host. The host-level items work on the server that
-    // manages the host for the team: the source server for a shared copy with the manage permission.
+    // manages the host for the team: the source server for a shared copy that may manage a host-level function.
     $pageServer = $server->recordOfCurrentTeam();
     $server = $pageServer->managedHost();
     $serverRouteParameters = ['server_uuid' => $pageServer->uuid];
@@ -62,7 +62,7 @@
             'active' => $activeMenu === 'security',
             'icon' => 'shield-alert',
             'group' => 'Security',
-            'visible' => auth()->user()?->can('update', $server),
+            'visible' => auth()->user()?->can('viewSecurity', $server),
             'warning' => filled($server->settings->ssh_host_key_pending),
             'children' => [
                 ['label' => 'General', 'route' => 'server.security', 'active' => $activeSubMenu === 'overview', 'icon' => 'settings'],
@@ -227,14 +227,23 @@
     ];
 
     // A shared copy shows what its team owns, and what the permissions of the copy allow.
-    $permits = fn (string $permission): bool => $pageServer->sharePermits(\App\Enums\ServerSharePermission::from($permission));
-    $sharedCopyRoutes = [
-        'server.show', 'server.advanced', 'server.resources', 'server.delete',
-        ...($permits('deploy') ? ['server.destinations'] : []),
-        ...($permits('terminal') ? ['server.command'] : []),
-        ...($permits('metrics') ? ['server.metrics'] : []),
-        ...($permits('manage') ? ['server.proxy', 'server.sentinel', 'server.ca-certificate', 'server.docker-images', 'server.docker-cleanup', 'server.log-drains', 'server.security'] : []),
+    $permissionRoutes = [
+        'deploy' => ['server.destinations'],
+        'terminal' => ['server.command'],
+        'metrics' => ['server.metrics'],
+        'proxy' => ['server.proxy'],
+        'sentinel' => ['server.sentinel'],
+        'docker' => ['server.docker-images', 'server.docker-cleanup'],
+        'patches' => ['server.security'],
+        'log_drains' => ['server.log-drains'],
+        'ca_certificate' => ['server.ca-certificate'],
     ];
+    $sharedCopyRoutes = ['server.show', 'server.advanced', 'server.resources', 'server.delete'];
+    foreach ($permissionRoutes as $permission => $routes) {
+        if ($pageServer->sharePermits(\App\Enums\ServerSharePermission::from($permission))) {
+            $sharedCopyRoutes = [...$sharedCopyRoutes, ...$routes];
+        }
+    }
     $serverMenuItems = collect($serverMenuItems)
         ->filter(fn (array $item): bool => $item['visible'] ?? true)
         ->filter(fn (array $item): bool => ! $pageServer->isShared() || in_array($item['route'], $sharedCopyRoutes, true))

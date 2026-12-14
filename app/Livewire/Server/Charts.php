@@ -4,6 +4,7 @@ namespace App\Livewire\Server;
 
 use App\Actions\Server\StartSentinel;
 use App\Enums\ServerSharePermission;
+use App\Livewire\Concerns\WorksOnSharedHost;
 use App\Models\Server;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Support\Facades\RateLimiter;
@@ -13,6 +14,9 @@ use Livewire\Component;
 class Charts extends Component
 {
     use AuthorizesRequests;
+    use WorksOnSharedHost;
+
+    private const HOST_PERMISSION = ServerSharePermission::Metrics;
 
     public Server $server;
 
@@ -38,7 +42,7 @@ class Charts extends Component
     public function mount(string $server_uuid)
     {
         try {
-            $this->server = Server::hostForCurrentTeam($server_uuid, ServerSharePermission::Metrics);
+            $this->server = Server::hostForCurrentTeam($server_uuid, self::HOST_PERMISSION);
             $this->sentinelMetricsRefreshRateSeconds = $this->server->settings->sentinel_metrics_refresh_rate_seconds;
             $this->sentinelMetricsHistoryDays = $this->server->settings->sentinel_metrics_history_days;
             $this->sentinelPushIntervalSeconds = $this->server->settings->sentinel_push_interval_seconds;
@@ -94,6 +98,8 @@ class Charts extends Component
     public function loadData()
     {
         try {
+            // No other check runs on a refresh: the access to the metrics can be taken away while the page is open.
+            $this->authorize('view', $this->server);
             $this->server->prefetchMetrics(['cpu', 'memory', 'disk', 'load', 'network'], $this->interval);
             $cpuMetrics = $this->server->getCpuMetrics($this->interval);
             $memoryMetrics = $this->server->getMemoryMetrics($this->interval);

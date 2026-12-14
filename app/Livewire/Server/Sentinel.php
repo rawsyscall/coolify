@@ -2,6 +2,8 @@
 
 namespace App\Livewire\Server;
 
+use App\Enums\ServerSharePermission;
+use App\Livewire\Concerns\WorksOnSharedHost;
 use App\Models\Server;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Livewire\Attributes\Validate;
@@ -10,6 +12,9 @@ use Livewire\Component;
 class Sentinel extends Component
 {
     use AuthorizesRequests;
+    use WorksOnSharedHost;
+
+    private const HOST_PERMISSION = ServerSharePermission::Sentinel;
 
     public Server $server;
 

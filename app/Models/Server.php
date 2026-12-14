@@ -187,6 +187,11 @@ class Server extends BaseModel
      */
     public const INHERITED_ATTRIBUTES = ['ip', 'user', 'port', 'private_key_id', 'proxy'];
 
+    /**
+     * The permission of the host-level page that works on this record in this request (see forHostPage()). Not stored.
+     */
+    public ?ServerSharePermission $hostPagePermission = null;
+
     protected $appends = ['is_coolify_host'];
 
     protected static function booted()
@@ -2318,12 +2323,37 @@ $siteAddress {
     }
 
     /**
-     * The server that the host-level pages (proxy, Sentinel, Docker cleanup, patches, log drains, CA certificate)
-     * of this record work on: the source server for a shared copy with the manage permission, else this record.
+     * The server that shows the state of the host for this record (the proxy, Sentinel): the source server
+     * for a shared copy that may manage a host-level function, else this record.
      */
     public function managedHost(): self
     {
-        return $this->isShared() && $this->sharePermits(ServerSharePermission::Manage) ? $this->sharedFrom : $this;
+        $managesHost = collect(ServerSharePermission::cases())
+            ->contains(fn (ServerSharePermission $permission) => $permission->managesHost() && $this->sharePermits($permission));
+
+        return $this->isShared() && $managesHost ? $this->sharedFrom : $this;
+    }
+
+    /**
+     * The server that a host-level page of this record works on: the source server for a shared copy with
+     * the permission of the page, else this record.
+     */
+    public function hostFor(ServerSharePermission $permission): self
+    {
+        return $this->isShared() && $this->sharePermits($permission) ? $this->sharedFrom->forHostPage($permission) : $this;
+    }
+
+    /**
+     * Name the permission of the host-level page that works on this record. ServerPolicy lets a team with a
+     * shared copy view and update the source server only for a page that the copy has the permission for.
+     * A record that the database loads again has no page: a Livewire component sets it on every request
+     * (WorksOnSharedHost).
+     */
+    public function forHostPage(ServerSharePermission $permission): static
+    {
+        $this->hostPagePermission = $permission;
+
+        return $this;
     }
 
     /**
@@ -2347,7 +2377,7 @@ $siteAddress {
      *
      * @throws ModelNotFoundException
      */
-    public static function hostForCurrentTeam(string $uuid, ServerSharePermission $permission = ServerSharePermission::Manage): self
+    public static function hostForCurrentTeam(string $uuid, ServerSharePermission $permission): self
     {
         $record = self::ownedByCurrentTeam()
             ->where(fn (Builder $query) => $query->where('servers.uuid', $uuid)->orWhereRelation('sharedFrom', 'uuid', $uuid))
@@ -2356,7 +2386,7 @@ $siteAddress {
             throw (new ModelNotFoundException)->setModel(self::class);
         }
 
-        return $record->sharingSource();
+        return $record->sharingSource()->forHostPage($permission);
     }
 
     /**

@@ -5,10 +5,10 @@
 @endphp
 <div class="application-settings-form mt-6 flex flex-col gap-6">
     <x-application.settings-section id="server-sharing-section" title="Shared with teams"
-        helper="Give other teams their own record of this server, and choose what each team may do on it. This team keeps the SSH connection and the SSH key. Each team has its own name, wildcard domain, timezone, advanced settings, and resources.">
+        helper="Give other teams their own record of this server, and choose what each team may do on it. The owner team keeps the SSH connection and the SSH key. Each team has its own name, wildcard domain, timezone, advanced settings, and resources.">
         <x-callout type="warning" title="Deploy and Terminal give root access to this server" class="mb-4">
-            Admins of the team can open a terminal, or deploy containers that mount the host. Manage host also lets
-            them change the proxy and the other host services for every team on this server.
+            Admins of the team can open a terminal, or deploy containers that mount the host. Proxy, Sentinel, Images
+            and cleanup, Patching, Log drains, and CA certificate let them change that function for every team on this server.
             @if ($server->isLocalhost())
                 This is the server that runs Coolify, so they can also reach the Coolify instance itself.
             @endif
@@ -51,7 +51,7 @@
                     'label' => $team->name.' (#'.$team->id.')'.($sharedTeamIds->contains($team->id) ? ' · shared' : ''),
                 ])->all()" />
             <x-forms.listbox id="permissions" label="Access" multiple placeholder="View only"
-                helper="Full access is all four. Without a permission the team sees the server and its own settings only."
+                helper="Without a permission the team sees the server and its own settings only."
                 :options="collect(ServerSharePermission::cases())->map(fn ($permission) => [
                     'value' => $permission->value,
                     'label' => $permission->label(),
@@ -61,5 +61,18 @@
                 {{ $sharedTeamIds->contains($teamId) ? 'Save access' : 'Share' }}
             </x-forms.button>
         </form>
+        <div class="mt-4 flex flex-wrap items-center justify-between gap-4">
+            <x-forms.button type="button" wire:click="selectFullAccess">
+                Select full access
+            </x-forms.button>
+            <x-modal-confirmation title="Make the selected team the owner?" buttonTitle="Make owner"
+                submitAction="transferOwnership"
+                warningMessage="The admins of the selected team get control of this server. An instance admin can make another team the owner again."
+                :actions="[
+                    'The selected team gets the SSH connection, the SSH key, the proxy, Sentinel, and every host setting of this server.',
+                    'The team that owns the server now keeps its settings and resources on a shared record with full access.',
+                    'The address of the server page changes for both teams.',
+                ]" :confirmWithText="false" :confirmWithPassword="false" step2ButtonText="Make owner" />
+        </div>
     </x-application.settings-section>
 </div>

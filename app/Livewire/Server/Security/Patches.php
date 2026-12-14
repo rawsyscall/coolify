@@ -3,8 +3,10 @@
 namespace App\Livewire\Server\Security;
 
 use App\Actions\Server\ConfigureAutomaticSecurityUpdates;
+use App\Enums\ServerSharePermission;
 use App\Jobs\ServerPatchCheckJob;
 use App\Livewire\Concerns\ManagesServerPackageUpdates;
+use App\Livewire\Concerns\WorksOnSharedHost;
 use App\Models\Server;
 use App\Notifications\Server\ServerPatchCheck;
 use App\Traits\ListensToTeamChannel;
@@ -22,6 +24,9 @@ class Patches extends Component
     use ListensToTeamChannel;
     use ManagesServerPackageUpdates;
     use WithPagination;
+    use WorksOnSharedHost;
+
+    private const HOST_PERMISSION = ServerSharePermission::Patches;
 
     public Server $server;
 
@@ -75,7 +80,7 @@ class Patches extends Component
 
     public function mount(string $server_uuid)
     {
-        $this->server = Server::hostForCurrentTeam($server_uuid);
+        $this->server = Server::hostForCurrentTeam($server_uuid, self::HOST_PERMISSION);
         $this->authorize('viewSecurity', $this->server);
         $this->loadResult();
         $this->syncSettings();
@@ -90,6 +95,7 @@ class Patches extends Component
 
     public function loadResult(): void
     {
+        $this->authorize('viewSecurity', $this->server);
         $this->server->settings->refresh();
         $this->result = $this->server->settings->patch_check_result;
         $this->error = $this->server->settings->patch_check_error;

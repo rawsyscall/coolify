@@ -2,6 +2,7 @@
 
 namespace App\Livewire\Project\Shared;
 
+use App\Enums\ServerSharePermission;
 use App\Helpers\SshMultiplexingHelper;
 use App\Models\Application;
 use App\Models\EnvironmentVariable;
@@ -216,7 +217,7 @@ class GetLogs extends Component
      */
     private function singleContainerDenial(): string
     {
-        if (! $this->canReadLogs() || ! Server::ownedByCurrentTeam()->where('id', $this->server->id)->exists()) {
+        if (! $this->canReadLogs() || ! $this->serverOfCurrentTeam()) {
             return 'Unauthorized.';
         }
         if (! $this->server->isFunctional() || ! $this->container) {
@@ -234,7 +235,7 @@ class GetLogs extends Component
         if (! $this->canReadLogs()) {
             return false;
         }
-        if (! Server::ownedByCurrentTeam()->where('id', $this->server->id)->exists()) {
+        if (! $this->serverOfCurrentTeam()) {
             return false;
         }
         if (! $this->server->isFunctional() || ! $this->container) {
@@ -530,7 +531,34 @@ class GetLogs extends Component
      */
     private function canReadLogs(): bool
     {
+        $this->nameHostPage();
+
         return auth()->user()?->can('update', $this->resource ?? $this->server) ?? false;
+    }
+
+    /**
+     * Whether the current team has the server: its own record, or, for the proxy and Sentinel containers,
+     * the source server of its shared copy with the permission of that page.
+     */
+    private function serverOfCurrentTeam(): bool
+    {
+        return Server::ownedByCurrentTeam()->where('id', $this->server->id)->exists()
+            || ($this->nameHostPage() && (auth()->user()?->can('view', $this->server) ?? false));
+    }
+
+    /**
+     * The proxy and Sentinel log pages of a shared copy show a container of the source server.
+     * Name the page on the server, so that the policy asks for the permission of the copy (Server::forHostPage()).
+     */
+    private function nameHostPage(): bool
+    {
+        $this->server->hostPagePermission = $this->resource !== null ? null : match ($this->container) {
+            'coolify-proxy' => ServerSharePermission::Proxy,
+            'coolify-sentinel' => ServerSharePermission::Sentinel,
+            default => null,
+        };
+
+        return $this->server->hostPagePermission !== null;
     }
 
     public function render()

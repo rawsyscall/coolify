@@ -2,7 +2,9 @@
 
 namespace App\Livewire\Server;
 
+use App\Enums\ServerSharePermission;
 use App\Jobs\DockerCleanupJob;
+use App\Livewire\Concerns\WorksOnSharedHost;
 use App\Models\DockerCleanupExecution;
 use App\Models\Server;
 use Cron\CronExpression;
@@ -16,6 +18,9 @@ use Livewire\Component;
 class DockerCleanup extends Component
 {
     use AuthorizesRequests;
+    use WorksOnSharedHost;
+
+    private const HOST_PERMISSION = ServerSharePermission::Docker;
 
     public Server $server;
 
@@ -89,7 +94,7 @@ class DockerCleanup extends Component
     public function mount(string $server_uuid)
     {
         try {
-            $this->server = Server::hostForCurrentTeam($server_uuid);
+            $this->server = Server::hostForCurrentTeam($server_uuid, self::HOST_PERMISSION);
             $this->parameters = get_route_parameters();
             $this->syncData();
         } catch (\Throwable) {

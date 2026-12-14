@@ -208,8 +208,14 @@ class ResourceTeamMover
         return $copy;
     }
 
-    /** @param list<int> $applicationIds */
-    private function keyForTeam(?PrivateKey $key, Team $team, array $applicationIds = [], ?Model $movingSource = null): ?int
+    /**
+     * The key that the team uses instead of this key of another team: its own key with the same fingerprint,
+     * or this key, moved to the team when nothing outside the move uses it, and copied otherwise.
+     *
+     * @param  list<int>  $applicationIds  Applications that move with the key
+     * @param  list<int>  $serverIds  Server records that move with the key
+     */
+    public function keyForTeam(?PrivateKey $key, Team $team, array $applicationIds = [], ?Model $movingSource = null, array $serverIds = []): ?int
     {
         if (! $key || (int) $key->team_id === (int) $team->id) {
             return $key?->id;
@@ -218,7 +224,7 @@ class ResourceTeamMover
         if ($existing) {
             return $existing->id;
         }
-        if ($this->keyUsedOutsideMove($key, $applicationIds, $movingSource)) {
+        if ($this->keyUsedOutsideMove($key, $applicationIds, $movingSource, $serverIds)) {
             $key = $key->replicate(['uuid']);
         }
         $key->team_id = $team->id;
@@ -228,11 +234,14 @@ class ResourceTeamMover
         return $key->id;
     }
 
-    /** @param list<int> $applicationIds */
-    private function keyUsedOutsideMove(PrivateKey $key, array $applicationIds, ?Model $movingSource): bool
+    /**
+     * @param  list<int>  $applicationIds
+     * @param  list<int>  $serverIds
+     */
+    private function keyUsedOutsideMove(PrivateKey $key, array $applicationIds, ?Model $movingSource, array $serverIds = []): bool
     {
         // Hidden and soft-deleted records can still use the key.
-        if (Server::withTrashed()->where('private_key_id', $key->id)->exists()
+        if (Server::withTrashed()->where('private_key_id', $key->id)->whereIntegerNotInRaw('id', $serverIds)->exists()
             || Application::withoutGlobalScopes()->where('private_key_id', $key->id)->whereIntegerNotInRaw('id', $applicationIds)->exists()
             || S3Storage::where('private_key_id', $key->id)->exists()) {
             return true;

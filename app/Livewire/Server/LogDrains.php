@@ -4,6 +4,8 @@ namespace App\Livewire\Server;
 
 use App\Actions\Server\StartLogDrain;
 use App\Actions\Server\StopLogDrain;
+use App\Enums\ServerSharePermission;
+use App\Livewire\Concerns\WorksOnSharedHost;
 use App\Models\Server;
 use App\Models\ServerSetting;
 use App\Rules\ValidFluentBitConfig;
@@ -16,6 +18,9 @@ use Livewire\Component;
 class LogDrains extends Component
 {
     use AuthorizesRequests;
+    use WorksOnSharedHost;
+
+    private const HOST_PERMISSION = ServerSharePermission::LogDrains;
 
     public Server $server;
 
@@ -64,7 +69,7 @@ class LogDrains extends Component
     public function mount(string $server_uuid)
     {
         try {
-            $this->server = Server::hostForCurrentTeam($server_uuid);
+            $this->server = Server::hostForCurrentTeam($server_uuid, self::HOST_PERMISSION);
             $this->syncData();
         } catch (\Throwable $e) {
             return handleError($e, $this);

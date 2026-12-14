@@ -7,7 +7,9 @@ use App\Actions\Proxy\DeleteTraefikCertificate;
 use App\Actions\Proxy\GetTraefikCertificates;
 use App\Actions\Proxy\ListTraefikAcmeBackups;
 use App\Actions\Proxy\RestoreTraefikAcmeBackup;
+use App\Enums\ServerSharePermission;
 use App\Jobs\RestartProxyJob;
+use App\Livewire\Concerns\WorksOnSharedHost;
 use App\Models\Server;
 use Illuminate\Contracts\View\View;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
@@ -17,6 +19,9 @@ use Livewire\Component;
 class Certificates extends Component
 {
     use AuthorizesRequests;
+    use WorksOnSharedHost;
+
+    private const HOST_PERMISSION = ServerSharePermission::Proxy;
 
     public Server $server;
 

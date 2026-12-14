@@ -3,6 +3,8 @@
 namespace App\Livewire\Server\Proxy;
 
 use App\Enums\ProxyTypes;
+use App\Enums\ServerSharePermission;
+use App\Livewire\Concerns\WorksOnSharedHost;
 use App\Models\Server;
 use App\Rules\ValidProxyConfigFilename;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
@@ -13,6 +15,9 @@ use Symfony\Component\Yaml\Yaml;
 class NewDynamicConfiguration extends Component
 {
     use AuthorizesRequests;
+    use WorksOnSharedHost;
+
+    private const HOST_PERMISSION = ServerSharePermission::Proxy;
 
     public string $fileName = '';
 
@@ -30,9 +35,9 @@ class NewDynamicConfiguration extends Component
 
     public function mount()
     {
-        // The server of the page: an own server, or the source server of a shared copy with the manage permission.
+        // The server of the page: an own server, or the source server of a shared copy with the proxy permission.
         $this->server = Server::query()->whereKey($this->server_id)->get()
-            ->first(fn (Server $server) => auth()->user()->can('view', $server));
+            ->first(fn (Server $server) => auth()->user()->can('view', $server->forHostPage(self::HOST_PERMISSION)));
         if (is_null($this->server)) {
             $this->redirectRoute('server.index');
 

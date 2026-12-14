@@ -2,6 +2,8 @@
 
 namespace App\Livewire\Server;
 
+use App\Enums\ServerSharePermission;
+use App\Livewire\Concerns\WorksOnSharedHost;
 use App\Models\Server;
 use App\Traits\ListensToTeamChannel;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
@@ -11,6 +13,9 @@ use Livewire\Component;
 class DockerCleanupExecutions extends Component
 {
     use AuthorizesRequests, ListensToTeamChannel;
+    use WorksOnSharedHost;
+
+    private const HOST_PERMISSION = ServerSharePermission::Docker;
 
     public Server $server;
 

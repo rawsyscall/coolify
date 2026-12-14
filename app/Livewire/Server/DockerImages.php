@@ -2,6 +2,8 @@
 
 namespace App\Livewire\Server;
 
+use App\Enums\ServerSharePermission;
+use App\Livewire\Concerns\WorksOnSharedHost;
 use App\Models\Server;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Pagination\LengthAwarePaginator;
@@ -13,6 +15,9 @@ class DockerImages extends Component
 {
     use AuthorizesRequests;
     use WithPagination;
+    use WorksOnSharedHost;
+
+    private const HOST_PERMISSION = ServerSharePermission::Docker;
 
     public Server $server;
 
@@ -77,7 +82,7 @@ class DockerImages extends Component
     public function mount(string $server_uuid)
     {
         try {
-            $this->server = Server::hostForCurrentTeam($server_uuid);
+            $this->server = Server::hostForCurrentTeam($server_uuid, self::HOST_PERMISSION);
             $this->authorize('view', $this->server);
             $this->parameters = get_route_parameters();
         } catch (\Throwable) {

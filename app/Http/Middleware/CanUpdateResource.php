@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Enums\ServerSharePermission;
 use App\Models\Application;
 use App\Models\Environment;
 use App\Models\Project;
@@ -55,9 +56,9 @@ class CanUpdateResource
         if (! $resource) {
             abort(404, 'Resource not found.');
         }
-        // Patching is a host-level page: the team of a shared copy with the manage permission works on the source server.
+        // Patching is a host-level page: the team of a shared copy with the patching permission works on the source server.
         if ($resource instanceof Server && $request->routeIs('server.security.patches')) {
-            $resource = $resource->managedHost();
+            $resource = $resource->hostFor(ServerSharePermission::Patches);
         }
 
         if (! Gate::allows('update', $resource)) {

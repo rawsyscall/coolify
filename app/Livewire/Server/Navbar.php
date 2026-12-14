@@ -6,6 +6,7 @@ use App\Actions\Proxy\CheckProxy;
 use App\Actions\Proxy\StartProxy;
 use App\Actions\Proxy\StopProxy;
 use App\Enums\ProxyTypes;
+use App\Enums\ServerSharePermission;
 use App\Jobs\RestartProxyJob;
 use App\Models\Server;
 use App\Services\ProxyDashboardCacheService;
@@ -54,8 +55,8 @@ class Navbar extends Component
 
     public function mount(Server $server)
     {
-        // The proxy and Sentinel controls work on the server that manages the host for the current team.
-        $this->server = $server->recordOfCurrentTeam()->managedHost();
+        // The proxy controls work on the server that manages the host: the source server for a shared copy with the proxy permission.
+        $this->server = $server->recordOfCurrentTeam()->hostFor(ServerSharePermission::Proxy);
         $this->currentRoute = request()->route()->getName();
         $this->serverIp = $this->server->id === 0 ? base_ip() : $this->server->ip;
         $this->proxyStatus = $this->server->proxy->status ?? 'unknown';

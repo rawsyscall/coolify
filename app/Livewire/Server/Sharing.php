@@ -4,6 +4,7 @@ namespace App\Livewire\Server;
 
 use App\Actions\Server\DeleteServer;
 use App\Actions\Server\ShareServer;
+use App\Actions\Server\TransferServerOwnership;
 use App\Enums\ServerSharePermission;
 use App\Models\Server;
 use App\Models\Team;
@@ -42,6 +43,11 @@ class Sharing extends Component
         abort_unless(isInstanceAdmin(), 403);
         $copy = $this->teamId === null ? null : $this->server->sharedCopies()->where('team_id', $this->teamId)->first();
         $this->permissions = $copy ? ($copy->share_permissions ?? []) : self::DEFAULT_PERMISSIONS;
+    }
+
+    public function selectFullAccess(): void
+    {
+        $this->permissions = ServerSharePermission::values();
     }
 
     public function share(): void
@@ -109,6 +115,37 @@ class Sharing extends Component
             'shared_server_uuid' => $copy->uuid,
         ]);
         $this->dispatch('success', 'The team no longer has this server.');
+    }
+
+    /**
+     * Make the selected team the owner of the server. The team that owns it now keeps it as a shared server.
+     */
+    public function transferOwnership(): mixed
+    {
+        abort_unless(isInstanceAdmin(), 403);
+        $this->validate([
+            'teamId' => ['required', 'integer', Rule::exists('teams', 'id'), Rule::notIn([$this->server->team_id])],
+        ], ['teamId.not_in' => 'This team owns the server.']);
+        $oldTeamId = $this->server->team_id;
+
+        try {
+            $recordOfOldTeam = TransferServerOwnership::run($this->server, Team::findOrFail($this->teamId));
+        } catch (ValidationException|\RuntimeException $e) {
+            $this->dispatch('error', $e->getMessage());
+
+            return null;
+        }
+
+        auditLog('ui.server.ownership_transferred', [
+            'team_id' => $this->teamId,
+            'server_uuid' => $this->server->uuid,
+            'server_name' => $this->server->name,
+            'old_owner_team_id' => $oldTeamId,
+            'old_owner_server_uuid' => $recordOfOldTeam->uuid,
+        ]);
+
+        // The page shows the record of the session team, which is the shared copy when that team was the owner.
+        return redirect()->route('server.show', ['server_uuid' => $this->server->fresh()->recordOfCurrentTeam()->uuid]);
     }
 
     private function hasResources(Server $copy): bool

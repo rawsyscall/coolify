@@ -5,6 +5,8 @@ namespace App\Livewire\Server;
 use App\Actions\Proxy\GetProxyConfiguration;
 use App\Actions\Proxy\SaveProxyConfiguration;
 use App\Enums\ProxyTypes;
+use App\Enums\ServerSharePermission;
+use App\Livewire\Concerns\WorksOnSharedHost;
 use App\Models\Server;
 use App\Models\ServerSetting;
 use App\Rules\SafeExternalUrl;
@@ -16,6 +18,9 @@ class Proxy extends Component
 {
     use AuthorizesRequests;
     use ListensToTeamChannel;
+    use WorksOnSharedHost;
+
+    private const HOST_PERMISSION = ServerSharePermission::Proxy;
 
     public Server $server;
 

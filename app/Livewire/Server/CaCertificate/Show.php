@@ -2,8 +2,10 @@
 
 namespace App\Livewire\Server\CaCertificate;
 
+use App\Enums\ServerSharePermission;
 use App\Helpers\SslHelper;
 use App\Jobs\RegenerateSslCertJob;
+use App\Livewire\Concerns\WorksOnSharedHost;
 use App\Models\Server;
 use App\Models\SslCertificate;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
@@ -14,6 +16,9 @@ use Livewire\Component;
 class Show extends Component
 {
     use AuthorizesRequests;
+    use WorksOnSharedHost;
+
+    private const HOST_PERMISSION = ServerSharePermission::CaCertificate;
 
     #[Locked]
     public Server $server;
@@ -29,7 +34,7 @@ class Show extends Component
     public function mount(string $server_uuid)
     {
         try {
-            $this->server = Server::hostForCurrentTeam($server_uuid);
+            $this->server = Server::hostForCurrentTeam($server_uuid, self::HOST_PERMISSION);
             $this->loadCaCertificate();
         } catch (\Throwable $e) {
             return redirect()->route('server.index');
@@ -39,6 +44,7 @@ class Show extends Component
 
     public function loadCaCertificate()
     {
+        $this->authorize('view', $this->server);
         $this->caCertificate = $this->server->sslCertificates()->where('is_ca_certificate', true)->first();
 
         if ($this->caCertificate) {

@@ -1,6 +1,6 @@
 <nav class="w-full max-w-none pb-3 lg:pb-0" wire:poll.30s="refreshAgentStatus">
     @php
-        // $server manages the host (the source server for a shared copy with the manage permission).
+        // $server manages the host (the source server for a shared copy with the proxy permission).
         // The team opens pages with its own record.
         $pageServer = $server->recordOfCurrentTeam();
     @endphp

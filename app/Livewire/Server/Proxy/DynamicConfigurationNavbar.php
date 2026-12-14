@@ -2,6 +2,8 @@
 
 namespace App\Livewire\Server\Proxy;
 
+use App\Enums\ServerSharePermission;
+use App\Livewire\Concerns\WorksOnSharedHost;
 use App\Models\Server;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Livewire\Component;
@@ -9,6 +11,9 @@ use Livewire\Component;
 class DynamicConfigurationNavbar extends Component
 {
     use AuthorizesRequests;
+    use WorksOnSharedHost;
+
+    private const HOST_PERMISSION = ServerSharePermission::Proxy;
 
     public $server_id;
 
