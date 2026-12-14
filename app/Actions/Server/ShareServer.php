@@ -36,22 +36,22 @@ class ShareServer
     public function handle(Server $server, Team $team, ?array $permissions = null): Server
     {
         $permissions ??= ServerSharePermission::cases();
-        $source = $server->sharingSource();
-        if ((int) $source->team_id === (int) $team->id) {
-            return $source;
-        }
-        if ($copy = $source->sharedCopies()->where('team_id', $team->id)->first()) {
-            return $copy;
-        }
-        if ($source->isTransferredAway()) {
-            throw new \RuntimeException('A server that was transferred to another Coolify instance cannot be shared.');
-        }
-        // shortcut: Swarm servers are not shared, add Swarm destinations to the copy when someone needs it.
-        if ($source->isSwarm()) {
-            throw new \RuntimeException('A Swarm server cannot be shared.');
-        }
 
-        return DB::transaction(function () use ($source, $team, $permissions): Server {
+        return DB::transaction(function () use ($server, $team, $permissions): Server {
+            $source = $server->lockSharingSource();
+            if ((int) $source->team_id === (int) $team->id) {
+                return $source;
+            }
+            if ($copy = $source->sharedCopies()->where('team_id', $team->id)->first()) {
+                return $copy;
+            }
+            if ($source->isTransferredAway()) {
+                throw new \RuntimeException('A server that was transferred to another Coolify instance cannot be shared.');
+            }
+            // shortcut: Swarm servers are not shared, add Swarm destinations to the copy when someone needs it.
+            if ($source->isSwarm()) {
+                throw new \RuntimeException('A Swarm server cannot be shared.');
+            }
             Team::ensureServerCapacity($team->id);
 
             // Raw attributes keep the stored form of the proxy JSON.

@@ -2314,6 +2314,16 @@ $siteAddress {
     }
 
     /**
+     * Read the server that manages the host again and lock it until the transaction ends. Sharing, unsharing,
+     * and a change of the owner take this lock first, so that two of them never work on the same records
+     * at once, and the second one sees what the first one did.
+     */
+    public function lockSharingSource(): self
+    {
+        return self::query()->lockForUpdate()->findOrFail($this->shared_from_server_id ?? $this->id);
+    }
+
+    /**
      * Whether the team of this record may do this on the host. Only a shared copy is limited:
      * the instance admin who shares the server chooses its permissions.
      */

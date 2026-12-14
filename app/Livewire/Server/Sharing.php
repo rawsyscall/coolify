@@ -8,6 +8,7 @@ use App\Actions\Server\TransferServerOwnership;
 use App\Enums\ServerSharePermission;
 use App\Models\Server;
 use App\Models\Team;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Locked;
@@ -62,24 +63,29 @@ class Sharing extends Component
         $permissions = collect(ServerSharePermission::cases())
             ->filter(fn (ServerSharePermission $permission) => in_array($permission->value, $this->permissions, true))
             ->values();
-        $copy = $this->server->sharedCopies()->where('team_id', $this->teamId)->first();
 
-        if ($copy) {
-            // The resources of the team stay on the host, so the team must keep the permission that put them there.
-            if (! $permissions->contains(ServerSharePermission::Deploy) && $this->hasResources($copy)) {
-                $this->dispatch('error', 'The team has resources on this server, so it keeps the Deploy permission. Delete them or move them to another server first.');
+        try {
+            $copy = DB::transaction(function () use ($permissions): Server {
+                $source = $this->server->lockSharingSource();
+                if ((int) $source->team_id === $this->teamId) {
+                    throw new \RuntimeException('This team owns the server.');
+                }
+                $copy = $source->sharedCopies()->where('team_id', $this->teamId)->first();
+                if (! $copy) {
+                    return ShareServer::run($source, Team::findOrFail($this->teamId), $permissions->all());
+                }
+                // The resources of the team stay on the host, so the team must keep the permission that put them there.
+                if (! $permissions->contains(ServerSharePermission::Deploy) && $this->hasResources($copy)) {
+                    throw new \RuntimeException('The team has resources on this server, so it keeps the Deploy permission. Delete them or move them to another server first.');
+                }
+                $copy->forceFill(['share_permissions' => $permissions->map->value->all()])->save();
 
-                return;
-            }
-            $copy->forceFill(['share_permissions' => $permissions->map->value->all()])->save();
-        } else {
-            try {
-                $copy = ShareServer::run($this->server, Team::findOrFail($this->teamId), $permissions->all());
-            } catch (ValidationException|\RuntimeException $e) {
-                $this->dispatch('error', $e->getMessage());
+                return $copy;
+            });
+        } catch (ValidationException|\RuntimeException $e) {
+            $this->dispatch('error', $e->getMessage());
 
-                return;
-            }
+            return;
         }
 
         auditLog('ui.server.shared', [
@@ -97,15 +103,21 @@ class Sharing extends Component
     public function unshare(int $copyId): void
     {
         abort_unless(isInstanceAdmin(), 403);
-        $copy = $this->server->sharedCopies()->findOrFail($copyId);
+        $copy = DB::transaction(function () use ($copyId): ?Server {
+            $copy = $this->server->lockSharingSource()->sharedCopies()->findOrFail($copyId);
+            if ($this->hasResources($copy)) {
+                return null;
+            }
+            $copy->delete();
 
-        if ($this->hasResources($copy)) {
+            return $copy;
+        });
+        if (! $copy) {
             $this->dispatch('error', 'The team still has resources on this server. Delete them or move them to another server first.');
 
             return;
         }
 
-        $copy->delete();
         DeleteServer::dispatch($copy->id);
         auditLog('ui.server.unshared', [
             'team_id' => $this->server->team_id,

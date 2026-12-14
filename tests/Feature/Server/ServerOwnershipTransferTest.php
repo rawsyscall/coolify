@@ -1,6 +1,7 @@
 <?php
 
 use App\Actions\Server\ShareServer;
+use App\Actions\Server\TransferServerOwnership;
 use App\Enums\ServerSharePermission;
 use App\Livewire\Server\Sharing;
 use App\Models\Application;
@@ -149,8 +150,10 @@ it('swaps the records when the new owner team has the server as a shared server 
         ->and($this->destination->fresh()->network)->toBe($rootDestination->fresh()->network);
 });
 
-it('copies the SSH key when the old owner team still uses it for another server', function () {
+it('copies the SSH key when the old owner team still uses it, and gives the new key to every team that has the server', function () {
     $other = Server::factory()->create(['team_id' => $this->oldTeam->id, 'private_key_id' => $this->key->id]);
+    $thirdTeamRecord = ShareServer::run($this->server, Team::factory()->create(), [ServerSharePermission::Deploy, ServerSharePermission::Terminal]);
+    expect($thirdTeamRecord->private_key_id)->toBe($this->key->id);
 
     makeOwner($this->rootTeam)->assertHasNoErrors();
 
@@ -160,8 +163,12 @@ it('copies the SSH key when the old owner team still uses it for another server'
         ->and($newKey->fingerprint)->toBe($this->key->fingerprint)
         ->and($this->key->fresh()->team_id)->toBe($this->oldTeam->id)
         ->and($other->fresh()->private_key_id)->toBe($this->key->id)
-        // The shared record of the old owner follows the key of the host.
-        ->and(Server::where('team_id', $this->oldTeam->id)->whereNotNull('shared_from_server_id')->sole()->private_key_id)->toBe($newKey->id);
+        // Every shared record follows the key of the host: the one of the old owner, and the one of a team
+        // that had the server before. That team keeps its own access.
+        ->and(Server::where('team_id', $this->oldTeam->id)->whereNotNull('shared_from_server_id')->sole()->private_key_id)->toBe($newKey->id)
+        ->and($thirdTeamRecord->fresh()->private_key_id)->toBe($newKey->id)
+        ->and($thirdTeamRecord->fresh()->shared_from_server_id)->toBe($this->server->id)
+        ->and($thirdTeamRecord->fresh()->share_permissions)->toBe(['deploy', 'terminal']);
 });
 
 it('refuses to change the owner', function (Closure $arrange, string $expected) {
@@ -190,4 +197,16 @@ it('lets only an instance admin change the owner', function () {
     Livewire::test(Sharing::class, ['server' => $this->server])->assertForbidden();
 
     expect($this->server->fresh()->team_id)->toBe($this->oldTeam->id);
+});
+
+it('does not swap the records again for a request that still sees the old owner', function () {
+    $seenBefore = Server::findOrFail($this->server->id);
+    TransferServerOwnership::run($this->server, $this->rootTeam);
+
+    expect(fn () => TransferServerOwnership::run($seenBefore, $this->rootTeam))->toThrow(RuntimeException::class, 'This team owns the server already.');
+
+    expect(Server::count())->toBe(2)
+        ->and($this->server->fresh()->team_id)->toBe(0)
+        ->and(Server::where('team_id', $this->oldTeam->id)->sole()->shared_from_server_id)->toBe($this->server->id)
+        ->and($this->destination->fresh()->server->team_id)->toBe($this->oldTeam->id);
 });

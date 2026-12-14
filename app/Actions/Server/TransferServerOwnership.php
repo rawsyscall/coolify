@@ -45,15 +45,14 @@ class TransferServerOwnership
      */
     public function handle(Server $server, Team $team): Server
     {
-        $source = $server->sharingSource();
-        if ((int) $source->team_id === (int) $team->id) {
-            throw new \RuntimeException('This team owns the server already.');
-        }
-        if ($source->isLocalhost()) {
-            throw new \RuntimeException('The server that runs Coolify stays with its team.');
-        }
-
-        return DB::transaction(function () use ($source, $team): Server {
+        return DB::transaction(function () use ($server, $team): Server {
+            $source = $server->lockSharingSource();
+            if ((int) $source->team_id === (int) $team->id) {
+                throw new \RuntimeException('This team owns the server already.');
+            }
+            if ($source->isLocalhost()) {
+                throw new \RuntimeException('The server that runs Coolify stays with its team.');
+            }
             $oldTeamId = (int) $source->team_id;
             // The new owner needs a record to change sides with. ShareServer refuses a Swarm server and a
             // transferred server, and checks the server limit of the team.
