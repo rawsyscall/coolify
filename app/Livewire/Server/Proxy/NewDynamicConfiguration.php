@@ -30,7 +30,9 @@ class NewDynamicConfiguration extends Component
 
     public function mount()
     {
-        $this->server = Server::ownedByCurrentTeam()->whereId($this->server_id)->first();
+        // The server of the page: an own server, or the source server of a shared copy with the manage permission.
+        $this->server = Server::query()->whereKey($this->server_id)->get()
+            ->first(fn (Server $server) => auth()->user()->can('view', $server));
         if (is_null($this->server)) {
             $this->redirectRoute('server.index');
 

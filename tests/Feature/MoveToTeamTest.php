@@ -1,6 +1,7 @@
 <?php
 
 use App\Actions\Server\ShareServer;
+use App\Enums\ServerSharePermission;
 use App\Livewire\GlobalSearch;
 use App\Livewire\Project\Shared\MoveToTeam;
 use App\Models\Application;
@@ -32,6 +33,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Process;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
+use phpseclib3\Crypt\EC;
 
 uses(RefreshDatabase::class);
 
@@ -54,7 +56,11 @@ beforeEach(function () {
     $this->sourceEnvironment = $this->sourceProject->environments()->firstOrFail();
     $this->targetProject = Project::factory()->create(['team_id' => $this->targetTeam->id]);
     $this->targetEnvironment = $this->targetProject->environments()->firstOrFail();
-    $this->server = Server::factory()->create(['team_id' => $this->sourceTeam->id]);
+    $serverKey = PrivateKey::factory()->create([
+        'team_id' => $this->sourceTeam->id,
+        'private_key' => EC::createKey('Ed25519')->toString('OpenSSH'),
+    ]);
+    $this->server = Server::factory()->create(['team_id' => $this->sourceTeam->id, 'private_key_id' => $serverKey->id]);
     $this->destination = StandaloneDocker::create(['server_id' => $this->server->id, 'name' => 'Application network', 'network' => 'application-network']);
     $this->resourceAttributes = [
         'environment_id' => $this->sourceEnvironment->id,
@@ -159,24 +165,84 @@ test('a resource move reuses the target team shared server and moves its extra d
         ->and(Tag::findOrFail($sourceTag->id)->team_id)->toBe($this->sourceTeam->id);
 });
 
-test('moving another application reuses the deploy key already copied by fingerprint', function () {
+test('a deploy key used only by the moved application moves with it', function () {
     $key = PrivateKey::factory()->create(['team_id' => $this->sourceTeam->id, 'is_git_related' => true]);
-    $first = Application::factory()->create($this->resourceAttributes + ['private_key_id' => $key->id]);
-    $second = Application::factory()->create($this->resourceAttributes + ['private_key_id' => $key->id]);
+    $app = Application::factory()->create($this->resourceAttributes + ['private_key_id' => $key->id]);
 
-    moveSingleResourceToTeam($this, $first)->assertDispatched('success');
-    moveSingleResourceToTeam($this, $second)->assertDispatched('success');
+    moveSingleResourceToTeam($this, $app)->assertDispatched('success');
 
-    $copy = PrivateKey::where('team_id', $this->targetTeam->id)->sole();
-    expect($copy->fingerprint)->toBe($key->fingerprint)
-        ->and($copy->private_key)->toBe($key->private_key)
+    $movedKey = PrivateKey::where('fingerprint', $key->fingerprint)->sole();
+    expect($movedKey->id)->toBe($key->id)
+        ->and($movedKey->uuid)->toBe($key->uuid)
+        ->and($movedKey->team_id)->toBe($this->targetTeam->id)
+        ->and($app->fresh()->private_key_id)->toBe($key->id);
+});
+
+test('a project move moves a shared deploy key once for both applications', function () {
+    $key = PrivateKey::factory()->create(['team_id' => $this->sourceTeam->id, 'is_git_related' => true]);
+    $apps = Application::factory()->count(2)->create($this->resourceAttributes + ['private_key_id' => $key->id]);
+
+    Livewire::test(MoveToTeam::class, ['project' => $this->sourceProject])
+        ->set('teamId', $this->targetTeam->id)->call('move')->assertDispatched('success');
+
+    $movedKey = PrivateKey::where('fingerprint', $key->fingerprint)->sole();
+    expect($movedKey->id)->toBe($key->id)
+        ->and($movedKey->team_id)->toBe($this->targetTeam->id)
+        ->and($apps->map(fn (Application $app) => $app->fresh()->private_key_id)->all())->toBe([$key->id, $key->id]);
+});
+
+test('a deploy key still used by another application is copied', function (bool $deleted) {
+    $key = PrivateKey::factory()->create(['team_id' => $this->sourceTeam->id, 'is_git_related' => true]);
+    $moved = Application::factory()->create($this->resourceAttributes + ['private_key_id' => $key->id]);
+    $staying = Application::factory()->create($this->resourceAttributes + ['private_key_id' => $key->id]);
+    if ($deleted) {
+        $staying->deleteQuietly();
+    }
+
+    moveSingleResourceToTeam($this, $moved)->assertDispatched('success');
+
+    $copy = PrivateKey::where('team_id', $this->targetTeam->id)->where('fingerprint', $key->fingerprint)->sole();
+    expect($copy->private_key)->toBe($key->private_key)
         ->and($copy->name)->toBe($key->name)
         ->and($copy->description)->toBe($key->description)
         ->and($copy->is_git_related)->toBeTrue()
         ->and($copy->uuid)->not->toBe($key->uuid)
         ->and($key->fresh()->team_id)->toBe($this->sourceTeam->id)
-        ->and($first->fresh()->private_key_id)->toBe($copy->id)
-        ->and($second->fresh()->private_key_id)->toBe($copy->id);
+        ->and($staying->fresh()->private_key_id)->toBe($key->id)
+        ->and($moved->fresh()->private_key_id)->toBe($copy->id);
+})->with(['active application' => false, 'soft-deleted application' => true]);
+
+test('a deploy key still used by a server is copied', function (bool $deleted) {
+    $key = PrivateKey::factory()->create(['team_id' => $this->sourceTeam->id]);
+    $server = Server::factory()->create(['team_id' => $this->sourceTeam->id, 'private_key_id' => $key->id]);
+    if ($deleted) {
+        $server->deleteQuietly();
+    }
+    $app = Application::factory()->create($this->resourceAttributes + ['private_key_id' => $key->id]);
+
+    moveSingleResourceToTeam($this, $app)->assertDispatched('success');
+
+    $copy = PrivateKey::where('team_id', $this->targetTeam->id)->where('fingerprint', $key->fingerprint)->sole();
+    expect($server->fresh()->private_key_id)->toBe($key->id)
+        ->and($key->fresh()->team_id)->toBe($this->sourceTeam->id)
+        ->and($app->fresh()->private_key_id)->toBe($copy->id);
+})->with(['active server' => false, 'soft-deleted server' => true]);
+
+test('a moved application reuses a deploy key with the same fingerprint in the target team', function () {
+    $key = PrivateKey::factory()->create(['team_id' => $this->sourceTeam->id, 'is_git_related' => true]);
+    $existing = PrivateKey::factory()->create([
+        'team_id' => $this->targetTeam->id,
+        'private_key' => $key->private_key,
+        'is_git_related' => true,
+    ]);
+    $app = Application::factory()->create($this->resourceAttributes + ['private_key_id' => $key->id]);
+
+    moveSingleResourceToTeam($this, $app)->assertDispatched('success');
+
+    $targetKey = PrivateKey::where('team_id', $this->targetTeam->id)->sole();
+    expect($targetKey->id)->toBe($existing->id)
+        ->and($key->fresh()->team_id)->toBe($this->sourceTeam->id)
+        ->and($app->fresh()->private_key_id)->toBe($existing->id);
 });
 
 test('a project move keeps the GitHub app identity and moves only sources used exclusively by moved applications', function () {
@@ -195,7 +261,8 @@ test('a project move keeps the GitHub app identity and moves only sources used e
 
     expect(GithubApp::where('app_id', 21)->sole()->id)->toBe($exclusive->id)
         ->and($exclusive->fresh()->team_id)->toBe($this->targetTeam->id)
-        ->and($exclusive->fresh()->privateKey->team_id)->toBe($this->targetTeam->id)
+        ->and($exclusive->fresh()->private_key_id)->toBe($key->id)
+        ->and($key->fresh()->team_id)->toBe($this->targetTeam->id)
         ->and($shared->fresh()->team_id)->toBe($this->sourceTeam->id)
         ->and($moved->map(fn (Application $app) => $app->fresh()->source_id)->all())->toBe([$exclusive->id, $exclusive->id])
         ->and($retaining->fresh()->source_id)->toBe($shared->id)
@@ -242,6 +309,28 @@ test('backup schedules and their storage destinations and scheduled tasks follow
         ->and($secondaryCopy->key)->toBe($secondary->key)
         ->and($secondaryCopy->uuid)->not->toBe($secondary->uuid)
         ->and($task->fresh()->team_id)->toBe($this->targetTeam->id);
+});
+
+test('an SFTP destination and its key are copied when its database backup moves', function () {
+    $key = PrivateKey::factory()->create(['team_id' => $this->sourceTeam->id]);
+    $storage = S3Storage::create([
+        'team_id' => $this->sourceTeam->id,
+        'type' => 'sftp',
+        'name' => 'SFTP backup',
+        'key' => 'backup-user',
+        'bucket' => '/backups',
+        'endpoint' => 'sftp://example.test/backups',
+        'private_key_id' => $key->id,
+    ]);
+    $db = StandalonePostgresql::create($this->resourceAttributes + ['name' => 'Database', 'postgres_password' => 'test password']);
+    $backup = $db->scheduledBackups()->create(['team_id' => $this->sourceTeam->id, 'frequency' => '0 * * * *', 's3_storage_id' => $storage->id]);
+
+    moveSingleResourceToTeam($this, $db)->assertDispatched('success');
+
+    $copy = S3Storage::findOrFail($backup->fresh()->s3_storage_id);
+    expect($copy->team_id)->toBe($this->targetTeam->id)
+        ->and($copy->sftpPrivateKey()->fingerprint)->toBe($key->fingerprint)
+        ->and($storage->fresh()->sftpPrivateKey()->id)->toBe($key->id);
 });
 
 test('a resource move copies referenced shared variables and keeps the target team value on conflict', function () {
@@ -397,4 +486,20 @@ test('an instance admin with restricted grants in the source team can choose a p
         ->call('move')->assertDispatched('success');
 
     expect($app->fresh()->environment_id)->toBe($this->targetEnvironment->id);
+});
+
+test('a move shares the server with full access, and adds only Deploy to a share that the team has already', function () {
+    $app = Application::factory()->create($this->resourceAttributes);
+    $otherServer = Server::factory()->create(['team_id' => $this->sourceTeam->id]);
+    $otherDestination = $otherServer->standaloneDockers()->firstOrFail();
+    $otherApp = Application::factory()->create([...$this->resourceAttributes, 'destination_id' => $otherDestination->id]);
+    $restricted = ShareServer::run($otherServer, $this->targetTeam, [ServerSharePermission::Metrics]);
+
+    Livewire::test(MoveToTeam::class, ['project' => $this->sourceProject])
+        ->set('teamId', $this->targetTeam->id)
+        ->call('move')->assertDispatched('success');
+
+    expect($app->fresh()->destination->server->share_permissions)->toBe(ServerSharePermission::values())
+        ->and($otherApp->fresh()->destination->server->is($restricted))->toBeTrue()
+        ->and($restricted->fresh()->share_permissions)->toBe(['metrics', 'deploy']);
 });

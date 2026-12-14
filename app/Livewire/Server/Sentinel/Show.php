@@ -19,7 +19,7 @@ class Show extends Component
     {
         $this->parameters = get_route_parameters();
         try {
-            $this->server = Server::ownedByCurrentTeam()->whereUuid(request()->server_uuid)->firstOrFail();
+            $this->server = Server::hostForCurrentTeam((string) request()->server_uuid);
         } catch (\Throwable $e) {
             handleError($e, $this);
 

@@ -27,7 +27,7 @@ function requestWithCanUpdateResourceRouteParameter(string $parameter, ?string $
     ];
 
     $request = Mockery::mock(Request::class)->makePartial();
-    $request->shouldReceive('route')->andReturnUsing(fn (string $key): ?string => $parameters[$key] ?? null);
+    $request->shouldReceive('route')->andReturnUsing(fn (?string $key = null): ?string => $parameters[$key] ?? null);
 
     return $request;
 }

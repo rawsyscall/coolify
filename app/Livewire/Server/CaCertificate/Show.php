@@ -29,7 +29,7 @@ class Show extends Component
     public function mount(string $server_uuid)
     {
         try {
-            $this->server = Server::ownedByCurrentTeam()->whereUuid($server_uuid)->firstOrFail();
+            $this->server = Server::hostForCurrentTeam($server_uuid);
             $this->loadCaCertificate();
         } catch (\Throwable $e) {
             return redirect()->route('server.index');

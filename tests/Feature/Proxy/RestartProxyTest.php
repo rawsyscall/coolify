@@ -151,18 +151,16 @@ test('navbar tells the sidebar when the proxy is not running', function () {
 test('admin can stop a proxy while it is starting', function () {
     [$user, $team, $server] = setupProxyUser('admin');
 
+    $server->settings()->update(['is_reachable' => true, 'is_usable' => true]);
     $server->proxy->status = 'starting';
     $server->proxy->type = ProxyTypes::TRAEFIK->value;
     $server->save();
     $server->refresh();
 
-    $mock = Mockery::mock($server)->makePartial();
-    $mock->shouldReceive('proxySet')->andReturn(true);
-
     $this->actingAs($user);
     session(['currentTeam' => $team]);
 
-    Livewire::test('server.navbar', ['server' => $mock])
+    Livewire::test('server.navbar', ['server' => $server])
         ->assertSee('Stop Proxy')
         ->assertDontSee('Start Proxy');
 });

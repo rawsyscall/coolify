@@ -12,10 +12,16 @@
         <div class="w-full min-w-0">
             {{-- Outside the layout switch, so that the localhost server shows it too. --}}
             @if ($server->isShared())
+                @php
+                    $sharedAccess = collect(\App\Enums\ServerSharePermission::cases())
+                        ->filter(fn ($permission) => $server->sharePermits($permission))
+                        ->map->label()
+                        ->implode(', ');
+                @endphp
                 <x-callout type="info" title="Shared server" class="mb-4">
-                    Another team shares this server with your team. That team manages the SSH connection, the proxy,
-                    Sentinel, Docker cleanup, and patches. Your team has its own name, wildcard domain, timezone,
-                    advanced settings, destinations, and resources here.
+                    Another team shares this server with your team and keeps its SSH connection. Your team has its own
+                    name, wildcard domain, timezone, advanced settings, and resources here.
+                    Access of your team: {{ $sharedAccess ?: 'view only' }}.
                 </x-callout>
             @endif
             @if (filled($server->settings->ssh_host_key_pending))

@@ -1,9 +1,11 @@
 ---
 type: added
 ---
-Sharing of a server with other teams by instance admins in the `Shared with teams` section of the server page
+Sharing of a server with other teams by instance admins in the `Shared with teams` section of the server page, with an access level for each team
 
-- Each team gets its own record of the server, with its own name, wildcard domain, timezone, `Advanced` settings, `Destinations`, and resources
-- The team that shares the server keeps the SSH connection, the proxy, Sentinel, Docker cleanup, and patches
-- Admins of a team that gets the server have root access to it
+- Each team gets its own record of the server, with its own name, wildcard domain, timezone, `Advanced` settings, and resources
+- `Deploy` lets the team place resources on the server, `Terminal` opens the terminal of the host and the containers, and `Monitoring` shows the metrics of the server
+- `Manage host` lets the admins of the team manage the proxy, Sentinel, Docker cleanup, images, patches, log drains, and the CA certificate of the server
+- The team that shares the server keeps the SSH connection, the SSH key, and the security settings
+- `Deploy` and `Terminal` give the admins of the team root access to the server
 - A server cannot be deleted or transferred while it is shared

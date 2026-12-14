@@ -75,7 +75,7 @@ class Patches extends Component
 
     public function mount(string $server_uuid)
     {
-        $this->server = Server::ownedByCurrentTeam()->whereUuid($server_uuid)->firstOrFail();
+        $this->server = Server::hostForCurrentTeam($server_uuid);
         $this->authorize('viewSecurity', $this->server);
         $this->loadResult();
         $this->syncSettings();

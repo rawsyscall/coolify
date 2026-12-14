@@ -89,7 +89,7 @@ class DockerCleanup extends Component
     public function mount(string $server_uuid)
     {
         try {
-            $this->server = Server::ownedByCurrentTeam()->whereUuid($server_uuid)->firstOrFail();
+            $this->server = Server::hostForCurrentTeam($server_uuid);
             $this->parameters = get_route_parameters();
             $this->syncData();
         } catch (\Throwable) {

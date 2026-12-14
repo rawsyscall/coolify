@@ -11,6 +11,7 @@ use App\Actions\Server\ValidatePrerequisites;
 use App\Enums\ApplicationDeploymentStatus;
 use App\Enums\ProxyTypes;
 use App\Enums\ServerRole;
+use App\Enums\ServerSharePermission;
 use App\Events\ServerReachabilityChanged;
 use App\Helpers\SshMultiplexingHelper;
 use App\Helpers\SslHelper;
@@ -36,6 +37,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
@@ -364,6 +366,7 @@ class Server extends BaseModel
         'force_disabled' => 'boolean',
         'sentinel_waiting_since' => 'datetime',
         'canvas_position' => 'array',
+        'share_permissions' => 'array',
     ];
 
     /**
@@ -1640,6 +1643,11 @@ $siteAddress {
 
     public function isMetricsEnabled(): bool
     {
+        // Sentinel of the host of a shared copy belongs to the source server.
+        if ($this->isShared()) {
+            return $this->sharePermits(ServerSharePermission::Metrics) && $this->sharedFrom->isMetricsEnabled();
+        }
+
         return $this->settings->is_metrics_enabled;
     }
 
@@ -2301,6 +2309,57 @@ $siteAddress {
     }
 
     /**
+     * Whether the team of this record may do this on the host. Only a shared copy is limited:
+     * the instance admin who shares the server chooses its permissions.
+     */
+    public function sharePermits(ServerSharePermission $permission): bool
+    {
+        return ! $this->isShared() || in_array($permission->value, $this->share_permissions ?? [], true);
+    }
+
+    /**
+     * The server that the host-level pages (proxy, Sentinel, Docker cleanup, patches, log drains, CA certificate)
+     * of this record work on: the source server for a shared copy with the manage permission, else this record.
+     */
+    public function managedHost(): self
+    {
+        return $this->isShared() && $this->sharePermits(ServerSharePermission::Manage) ? $this->sharedFrom : $this;
+    }
+
+    /**
+     * The record that the current team has for the host of this server. Pages link to this record:
+     * a host-level page of a shared copy shows the source server, which the team cannot open by its UUID.
+     */
+    public function recordOfCurrentTeam(): self
+    {
+        $teamId = currentTeam()?->id;
+        if ($teamId === null || (int) $this->team_id === (int) $teamId) {
+            return $this;
+        }
+
+        return $this->sharedCopies->firstWhere('team_id', $teamId) ?? $this;
+    }
+
+    /**
+     * Find the server for a host-level page of the current team: its own server, or the source server of
+     * its shared copy when the copy has the permission. The UUID of the copy and of the source both work,
+     * because such a page links with the UUID of the server that it shows.
+     *
+     * @throws ModelNotFoundException
+     */
+    public static function hostForCurrentTeam(string $uuid, ServerSharePermission $permission = ServerSharePermission::Manage): self
+    {
+        $record = self::ownedByCurrentTeam()
+            ->where(fn (Builder $query) => $query->where('servers.uuid', $uuid)->orWhereRelation('sharedFrom', 'uuid', $uuid))
+            ->firstOrFail();
+        if (! $record->sharePermits($permission)) {
+            throw (new ModelNotFoundException)->setModel(self::class);
+        }
+
+        return $record->sharingSource();
+    }
+
+    /**
      * Copy the inherited columns and settings of this server to its shared copies.
      */
     public function syncSharedCopies(): void
@@ -2581,6 +2640,11 @@ $siteAddress {
 
     public function isTerminalEnabled()
     {
+        // A shared copy needs the terminal permission, and the team that shares the host can turn the terminal off for everyone.
+        if ($this->isShared() && (! $this->sharePermits(ServerSharePermission::Terminal) || ! $this->sharedFrom->isTerminalEnabled())) {
+            return false;
+        }
+
         return $this->settings->is_terminal_enabled ?? false;
     }
 

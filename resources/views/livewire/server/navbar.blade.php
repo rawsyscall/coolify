@@ -1,6 +1,11 @@
 <nav class="w-full max-w-none pb-3 lg:pb-0" wire:poll.30s="refreshAgentStatus">
+    @php
+        // $server manages the host (the source server for a shared copy with the manage permission).
+        // The team opens pages with its own record.
+        $pageServer = $server->recordOfCurrentTeam();
+    @endphp
     @teleport('#resource-star-slot-mobile')
-        <livewire:star-toggle :resource="$server" :wire:key="'star-mobile-'.$server->getMorphClass().'-'.$server->uuid" />
+        <livewire:star-toggle :resource="$pageServer" :wire:key="'star-mobile-'.$pageServer->getMorphClass().'-'.$pageServer->uuid" />
     @endteleport
     <x-process-dialog @startproxy.window="processDialogOpen = true" closeWithX>
         <x-slot:title>Proxy Startup Logs</x-slot:title>
@@ -21,7 +26,7 @@
     </x-process-dialog>
 
     @php
-        $serverRouteParameters = ['server_uuid' => $server->uuid];
+        $serverRouteParameters = ['server_uuid' => $pageServer->uuid];
         $serverMenuItems = [
             [
                 'label' => 'Configuration',
@@ -69,14 +74,14 @@
                 'route' => 'server.command',
                 'active' => $currentRoute === 'server.command',
                 'navigate' => false,
-                'visible' => $server->isFunctional() && auth()->user()?->can('canAccessTerminal'),
+                'visible' => $server->isFunctional() && $pageServer->sharePermits(\App\Enums\ServerSharePermission::Terminal) && auth()->user()?->can('canAccessTerminal'),
             ],
             [
                 'label' => 'Security',
                 'route' => 'server.security',
                 'active' => request()->routeIs('server.security*'),
                 // Also for a server that is not functional: a changed host key stops the connection, and the page to trust the new key is here.
-                'visible' => auth()->user()?->can('update', $server),
+                'visible' => ! $pageServer->isShared() && auth()->user()?->can('update', $server),
             ],
         ];
 
@@ -119,10 +124,10 @@
                 x-data="{ open: false, search: '', servers: @js($serverSwitcherOptions) }"
                 @click.outside="open = false" @keydown.escape.window="open = false">
                 <div class="flex h-8 max-w-56 min-w-0 items-center rounded-md transition-colors hover:bg-neutral-100 xl:max-w-72 dark:hover:bg-white/[0.05]">
-                    <a href="{{ route('server.show', ['server_uuid' => $server->uuid]) }}" {{ wireNavigate() }} title="Go to server"
+                    <a href="{{ route('server.show', ['server_uuid' => $pageServer->uuid]) }}" {{ wireNavigate() }} title="Go to server"
                         class="flex h-8 min-w-0 items-center pr-1 pl-2">
                         <span class="min-w-0 truncate font-semibold text-black dark:text-fg">
-                            {{ $server->name }}
+                            {{ $pageServer->name }}
                         </span>
                     </a>
                     <button type="button" class="flex h-8 shrink-0 items-center px-0.5"
@@ -153,14 +158,14 @@
                             <span class="min-w-0 flex-1 truncate" x-text="option.name"></span>
                             <x-reicon name="check"
                                 class="size-3.5 shrink-0 text-black dark:text-fg"
-                                x-show="option.uuid === '{{ $server->uuid }}'" />
+                                x-show="option.uuid === '{{ $pageServer->uuid }}'" />
                         </a>
                     </template>
                 </div>
             </span>
             <x-server.status-summary :server="$server" :proxy-status="$proxyStatus"
                 :show-sentinel-status="$showSentinelStatus" />
-            <livewire:star-toggle :resource="$server" :wire:key="'star-server-'.$server->uuid" />
+            <livewire:star-toggle :resource="$pageServer" :wire:key="'star-server-'.$pageServer->uuid" />
         </div>
     @endteleport
 
@@ -173,7 +178,7 @@
                 <div class="flex min-w-0 flex-col gap-2">
                     <h1 data-testid="server-subtitle"
                         class="min-w-0 truncate text-[24px]! leading-7! font-semibold! tracking-tight! text-black dark:text-fg">
-                        {{ $server->name }}
+                        {{ $pageServer->name }}
                     </h1>
                     <div class="flex w-full min-w-0 items-center gap-2">
                         <x-server.status-summary :server="$server" :proxy-status="$proxyStatus"

@@ -21,6 +21,8 @@ it('allows team member to view their own team server', function () {
 
     $server = Mockery::mock(Server::class)->makePartial();
     $server->team_id = 1;
+    // Not shared with another team: the policy also checks the teams of shared copies.
+    $server->setRelation('sharedCopies', collect());
 
     $policy = new ServerPolicy;
     expect($policy->view($user, $server))->toBeTrue();
@@ -36,6 +38,8 @@ it('denies non-member to view another team server', function () {
 
     $server = Mockery::mock(Server::class)->makePartial();
     $server->team_id = 2;
+    // Not shared with another team: the policy also checks the teams of shared copies.
+    $server->setRelation('sharedCopies', collect());
 
     $policy = new ServerPolicy;
     expect($policy->view($user, $server))->toBeFalse();
@@ -63,6 +67,8 @@ it('allows team admin to update their own team server', function () {
 
     $server = Mockery::mock(Server::class)->makePartial();
     $server->team_id = 1;
+    // Not shared with another team: the policy also checks the teams of shared copies.
+    $server->setRelation('sharedCopies', collect());
 
     $policy = new ServerPolicy;
     expect($policy->update($user, $server))->toBeTrue();
@@ -74,6 +80,8 @@ it('denies team member to update their own team server', function () {
 
     $server = Mockery::mock(Server::class)->makePartial();
     $server->team_id = 1;
+    // Not shared with another team: the policy also checks the teams of shared copies.
+    $server->setRelation('sharedCopies', collect());
 
     $policy = new ServerPolicy;
     expect($policy->update($user, $server))->toBeFalse();
@@ -85,6 +93,8 @@ it('allows team admin to delete their own team server', function () {
 
     $server = Mockery::mock(Server::class)->makePartial();
     $server->team_id = 1;
+    // Not shared with another team: the policy also checks the teams of shared copies.
+    $server->setRelation('sharedCopies', collect());
 
     $policy = new ServerPolicy;
     expect($policy->delete($user, $server))->toBeTrue();
@@ -96,6 +106,8 @@ it('denies team member to delete their own team server', function () {
 
     $server = Mockery::mock(Server::class)->makePartial();
     $server->team_id = 1;
+    // Not shared with another team: the policy also checks the teams of shared copies.
+    $server->setRelation('sharedCopies', collect());
 
     $policy = new ServerPolicy;
     expect($policy->delete($user, $server))->toBeFalse();
@@ -106,6 +118,8 @@ it('denies restore for any user', function () {
 
     $server = Mockery::mock(Server::class)->makePartial();
     $server->team_id = 1;
+    // Not shared with another team: the policy also checks the teams of shared copies.
+    $server->setRelation('sharedCopies', collect());
 
     $policy = new ServerPolicy;
     expect($policy->restore($user, $server))->toBeFalse();
@@ -116,6 +130,8 @@ it('denies force delete for any user', function () {
 
     $server = Mockery::mock(Server::class)->makePartial();
     $server->team_id = 1;
+    // Not shared with another team: the policy also checks the teams of shared copies.
+    $server->setRelation('sharedCopies', collect());
 
     $policy = new ServerPolicy;
     expect($policy->forceDelete($user, $server))->toBeFalse();
@@ -127,6 +143,8 @@ it('allows team admin to manage proxy', function () {
 
     $server = Mockery::mock(Server::class)->makePartial();
     $server->team_id = 1;
+    // Not shared with another team: the policy also checks the teams of shared copies.
+    $server->setRelation('sharedCopies', collect());
 
     $policy = new ServerPolicy;
     expect($policy->manageProxy($user, $server))->toBeTrue();
@@ -138,6 +156,8 @@ it('denies team member to manage proxy', function () {
 
     $server = Mockery::mock(Server::class)->makePartial();
     $server->team_id = 1;
+    // Not shared with another team: the policy also checks the teams of shared copies.
+    $server->setRelation('sharedCopies', collect());
 
     $policy = new ServerPolicy;
     expect($policy->manageProxy($user, $server))->toBeFalse();
@@ -149,6 +169,8 @@ it('allows team admin to manage sentinel, ca certificate, and view security', fu
 
     $server = Mockery::mock(Server::class)->makePartial();
     $server->team_id = 1;
+    // Not shared with another team: the policy also checks the teams of shared copies.
+    $server->setRelation('sharedCopies', collect());
 
     $policy = new ServerPolicy;
     expect($policy->manageSentinel($user, $server))->toBeTrue();
@@ -163,6 +185,8 @@ it('denies team member to view sentinel', function () {
 
     $server = Mockery::mock(Server::class)->makePartial();
     $server->team_id = 1;
+    // Not shared with another team: the policy also checks the teams of shared copies.
+    $server->setRelation('sharedCopies', collect());
 
     $policy = new ServerPolicy;
     expect($policy->viewSentinel($user, $server))->toBeFalse();

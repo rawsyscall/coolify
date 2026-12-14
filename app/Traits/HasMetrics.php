@@ -2,6 +2,7 @@
 
 namespace App\Traits;
 
+use App\Enums\ServerSharePermission;
 use App\Models\Server;
 use App\Services\SentinelMetricsClient;
 use Illuminate\Contracts\Encryption\DecryptException;
@@ -255,7 +256,10 @@ trait HasMetrics
 
     private function getMetricsServer(): Server
     {
-        return $this->isServerMetrics() ? $this : $this->destination->server;
+        $server = $this->isServerMetrics() ? $this : $this->destination->server;
+
+        // Sentinel on the host of a shared copy runs for the source server, with the token of that server.
+        return $server->isShared() && $server->sharePermits(ServerSharePermission::Metrics) ? $server->sharedFrom : $server;
     }
 
     /**

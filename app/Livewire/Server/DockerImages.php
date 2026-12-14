@@ -77,7 +77,7 @@ class DockerImages extends Component
     public function mount(string $server_uuid)
     {
         try {
-            $this->server = Server::ownedByCurrentTeam()->whereUuid($server_uuid)->firstOrFail();
+            $this->server = Server::hostForCurrentTeam($server_uuid);
             $this->authorize('view', $this->server);
             $this->parameters = get_route_parameters();
         } catch (\Throwable) {

@@ -5,6 +5,8 @@
 ])
 
 @php
+    // The team links to its own record; $server can be the source server of its shared copy.
+    $pageUuid = $server->recordOfCurrentTeam()->uuid;
     $serverReady = $server->isFunctional();
     $proxyConfigurationPending = $server->proxySet() && $server->hasPendingProxyConfiguration();
     $traefikUpdateAvailable = $server->proxySet() && $server->hasCurrentTraefikOutdatedInfo();
@@ -59,7 +61,7 @@
                 </button>
             @endif
         </div>
-        <a href="{{ route('server.show', ['server_uuid' => $server->uuid]) }}" {{ wireNavigate() }}
+        <a href="{{ route('server.show', ['server_uuid' => $pageUuid]) }}" {{ wireNavigate() }}
             class="listbox-option gap-2.5!" @click="open = false" role="menuitem">
             <span @class([
                 'size-1.5 shrink-0 rounded-full',
@@ -71,7 +73,7 @@
         </a>
         @if ($server->proxySet())
             {{-- A shared copy shows the proxy status of the host, but its team has no proxy page. --}}
-            <a href="{{ route($server->isShared() ? 'server.show' : 'server.proxy', ['server_uuid' => $server->uuid]) }}" {{ wireNavigate() }}
+            <a href="{{ route($server->isShared() ? 'server.show' : 'server.proxy', ['server_uuid' => $pageUuid]) }}" {{ wireNavigate() }}
                 class="listbox-option gap-2.5!" @click="open = false" role="menuitem">
                 <span @class([
                     'size-1.5 shrink-0 rounded-full',
@@ -84,7 +86,7 @@
             </a>
         @endif
         @if ($showSentinelStatus)
-            <a href="{{ route('server.sentinel', ['server_uuid' => $server->uuid]) }}" {{ wireNavigate() }}
+            <a href="{{ route('server.sentinel', ['server_uuid' => $pageUuid]) }}" {{ wireNavigate() }}
                 class="listbox-option gap-2.5!" @click="open = false" role="menuitem">
                 <span @class([
                     'size-1.5 shrink-0 rounded-full',

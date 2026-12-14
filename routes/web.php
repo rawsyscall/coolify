@@ -368,7 +368,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
         if (auth()->check()) {
             $team = auth()->user()->currentTeam();
             $ipAddresses = $team->servers
-                ->where('settings.is_terminal_enabled', true)
+                ->filter(fn (Server $server) => $server->isTerminalEnabled())
                 ->pluck('ip')
                 ->filter()
                 ->values();

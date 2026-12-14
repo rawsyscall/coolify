@@ -3,6 +3,7 @@
 namespace App\Policies;
 
 use App\Enums\AccessLevel;
+use App\Enums\ServerSharePermission;
 use App\Models\Server;
 use App\Models\User;
 use App\Services\Access\AccessResolver;
@@ -23,7 +24,8 @@ class ServerPolicy
      */
     public function view(User $user, Server $server): bool
     {
-        return $user->teams->contains('id', $server->team_id);
+        return $user->teams->contains('id', $server->team_id)
+            || $this->sharedWith($user, $server, ServerSharePermission::Manage, asAdmin: false);
     }
 
     /**
@@ -51,6 +53,10 @@ class ServerPolicy
      */
     public function placeResource(User $user, Server $server): Response
     {
+        if (! $server->sharePermits(ServerSharePermission::Deploy)) {
+            return Response::deny('The team that shares this server does not let your team place resources on it.');
+        }
+
         $resolver = app(AccessResolver::class);
         $teamId = (int) $server->team_id;
         $teamWideWrite = $resolver->allowsTeamWide($user, AccessLevel::Write, $teamId);
@@ -158,11 +164,17 @@ class ServerPolicy
      * Determine whether the user can manage the host-level functions of the server: the proxy, Sentinel,
      * Docker cleanup, patches, log drains, the CA certificate, and the SSH connection.
      *
-     * For a shared copy these belong to the source server, so nobody manages them through the copy.
+     * A shared copy never manages them: its team works on the source server (Server::managedHost()) when the
+     * copy has the manage permission. So the admins of such a team are allowed on the source server.
      */
     public function manageHost(User $user, Server $server): bool
     {
-        return ! $server->isShared() && $user->isAdminOfTeam($server->team_id);
+        if ($server->isShared()) {
+            return false;
+        }
+
+        return $user->isAdminOfTeam($server->team_id)
+            || $this->sharedWith($user, $server, ServerSharePermission::Manage, asAdmin: true);
     }
 
     /**
@@ -170,6 +182,18 @@ class ServerPolicy
      */
     public function viewSecurity(User $user, Server $server): bool
     {
-        return $user->isAdminOfTeam($server->team_id);
+        return $user->isAdminOfTeam($server->team_id)
+            || $this->sharedWith($user, $server, ServerSharePermission::Manage, asAdmin: true);
+    }
+
+    /**
+     * Whether the user is a member (or an admin) of a team whose shared copy of the server has the permission.
+     */
+    private function sharedWith(User $user, Server $server, ServerSharePermission $permission, bool $asAdmin): bool
+    {
+        return ! $server->isShared() && $server->sharedCopies->contains(
+            fn (Server $copy) => $copy->sharePermits($permission)
+                && ($asAdmin ? $user->isAdminOfTeam($copy->team_id) : $user->teams->contains('id', $copy->team_id))
+        );
     }
 }

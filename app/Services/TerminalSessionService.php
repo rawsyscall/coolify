@@ -70,7 +70,7 @@ class TerminalSessionService
             || $server->isForceDisabled()
             || $server->isTransferredAway()
             || ! $server->privateKey
-            || $server->privateKey->team_id !== $user->currentTeam()->id) {
+            || (int) $server->privateKey->team_id !== (int) $server->sharingSource()->team_id) {
             throw new AccessDeniedHttpException('Terminal target is not authorized.');
         }
 

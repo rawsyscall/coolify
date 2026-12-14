@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Actions\Server\ShareServer;
+use App\Enums\ServerSharePermission;
 use App\Livewire\GlobalSearch;
 use App\Models\Application;
 use App\Models\Environment;
@@ -23,6 +24,7 @@ use App\Models\ScheduledDatabaseBackup;
 use App\Models\ScheduledVolumeBackup;
 use App\Models\Scopes\VisibleThroughAccessGrants;
 use App\Models\SecretManagerLink;
+use App\Models\Server;
 use App\Models\Service;
 use App\Models\SharedEnvironmentVariable;
 use App\Models\SslCertificate;
@@ -141,7 +143,7 @@ class ResourceTeamMover
 
             $serverIds = [(int) $oldServer->id => (int) $targetDestination->server_id];
             if ($resource instanceof Application) {
-                $resource->private_key_id = $this->keyForTeam($resource->private_key, $team);
+                $resource->private_key_id = $this->keyForTeam($resource->private_key, $team, $applicationIds);
                 $this->moveGitSource($resource, $applicationIds, $oldTeamId, $team, $warnings);
                 foreach (DB::table('additional_destinations')->where('application_id', $resource->id)->get() as $additional) {
                     $copy = $this->destinationForTeam(StandaloneDocker::findOrFail($additional->standalone_docker_id), $team);
@@ -189,7 +191,11 @@ class ResourceTeamMover
     private function destinationForTeam(StandaloneDocker|SwarmDocker $destination, Team $team): StandaloneDocker|SwarmDocker
     {
         $server = $destination->server ?? throw new RuntimeException("The Docker network {$destination->network} has no server.");
+        // A new shared copy gets every permission. A copy that the team has already keeps its own, plus the one that its new resources need.
         $targetServer = ShareServer::run($server, $team);
+        if (! $targetServer->sharePermits(ServerSharePermission::Deploy)) {
+            $targetServer->forceFill(['share_permissions' => [...($targetServer->share_permissions ?? []), ServerSharePermission::Deploy->value]])->save();
+        }
         $destinations = $destination instanceof StandaloneDocker ? $targetServer->standaloneDockers() : $targetServer->swarmDockers();
         $copy = $destinations->where('network', $destination->network)->first();
         if (! $copy) {
@@ -202,7 +208,8 @@ class ResourceTeamMover
         return $copy;
     }
 
-    private function keyForTeam(?PrivateKey $key, Team $team): ?int
+    /** @param list<int> $applicationIds */
+    private function keyForTeam(?PrivateKey $key, Team $team, array $applicationIds = [], ?Model $movingSource = null): ?int
     {
         if (! $key || (int) $key->team_id === (int) $team->id) {
             return $key?->id;
@@ -211,12 +218,37 @@ class ResourceTeamMover
         if ($existing) {
             return $existing->id;
         }
-        $copy = $key->replicate(['uuid']);
-        $copy->team_id = $team->id;
-        $copy->allowLegacyKey = true;
-        $copy->withoutAuditLogging(fn () => $copy->save());
+        if ($this->keyUsedOutsideMove($key, $applicationIds, $movingSource)) {
+            $key = $key->replicate(['uuid']);
+        }
+        $key->team_id = $team->id;
+        $key->allowLegacyKey = true;
+        $key->withoutAuditLogging(fn () => $key->save());
 
-        return $copy->id;
+        return $key->id;
+    }
+
+    /** @param list<int> $applicationIds */
+    private function keyUsedOutsideMove(PrivateKey $key, array $applicationIds, ?Model $movingSource): bool
+    {
+        // Hidden and soft-deleted records can still use the key.
+        if (Server::withTrashed()->where('private_key_id', $key->id)->exists()
+            || Application::withoutGlobalScopes()->where('private_key_id', $key->id)->whereIntegerNotInRaw('id', $applicationIds)->exists()
+            || S3Storage::where('private_key_id', $key->id)->exists()) {
+            return true;
+        }
+
+        foreach ([GithubApp::class, GitlabApp::class, GiteaApp::class] as $sourceType) {
+            $query = $sourceType::where('private_key_id', $key->id);
+            if ($movingSource instanceof $sourceType) {
+                $query->whereKeyNot($movingSource->id);
+            }
+            if ($query->exists()) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /** @param list<int> $applicationIds */
@@ -238,7 +270,7 @@ class ResourceTeamMover
             return;
         }
         // Keep the same source ID: Git provider webhooks route by this source row.
-        $source->private_key_id = $this->keyForTeam($source->privateKey, $team);
+        $source->private_key_id = $this->keyForTeam($source->privateKey, $team, $applicationIds, $source);
         $source->team_id = $team->id;
         $source->saveQuietly();
     }

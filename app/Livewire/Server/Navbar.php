@@ -54,7 +54,8 @@ class Navbar extends Component
 
     public function mount(Server $server)
     {
-        $this->server = $server;
+        // The proxy and Sentinel controls work on the server that manages the host for the current team.
+        $this->server = $server->recordOfCurrentTeam()->managedHost();
         $this->currentRoute = request()->route()->getName();
         $this->serverIp = $this->server->id === 0 ? base_ip() : $this->server->ip;
         $this->proxyStatus = $this->server->proxy->status ?? 'unknown';

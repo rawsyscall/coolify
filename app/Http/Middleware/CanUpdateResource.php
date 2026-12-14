@@ -55,6 +55,10 @@ class CanUpdateResource
         if (! $resource) {
             abort(404, 'Resource not found.');
         }
+        // Patching is a host-level page: the team of a shared copy with the manage permission works on the source server.
+        if ($resource instanceof Server && $request->routeIs('server.security.patches')) {
+            $resource = $resource->managedHost();
+        }
 
         if (! Gate::allows('update', $resource)) {
             abort(403, 'You do not have permission to update this resource.');

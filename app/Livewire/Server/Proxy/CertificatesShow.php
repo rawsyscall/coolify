@@ -15,7 +15,7 @@ class CertificatesShow extends Component
 
     public function mount(string $server_uuid): void
     {
-        $this->server = Server::ownedByCurrentTeam()->whereUuid($server_uuid)->firstOrFail();
+        $this->server = Server::hostForCurrentTeam($server_uuid);
         $this->authorize('view', $this->server);
     }
 

@@ -2,6 +2,7 @@
 
 namespace App\Actions\Server;
 
+use App\Enums\ServerSharePermission;
 use App\Models\Server;
 use App\Models\ServerSetting;
 use App\Models\Team;
@@ -26,12 +27,15 @@ class ShareServer
 
     /**
      * Return the record that the team has for the host of the server, and create it as a shared copy when
-     * the team has none. The caller authorizes: admins of the team get root access to the host.
+     * the team has none. The caller authorizes: with the deploy permission, admins of the team get root access to the host.
+     *
+     * @param  list<ServerSharePermission>|null  $permissions  For a new copy; null gives every permission. An existing copy keeps its own.
      *
      * @throws \RuntimeException when the server cannot be shared
      */
-    public function handle(Server $server, Team $team): Server
+    public function handle(Server $server, Team $team, ?array $permissions = null): Server
     {
+        $permissions ??= ServerSharePermission::cases();
         $source = $server->sharingSource();
         if ((int) $source->team_id === (int) $team->id) {
             return $source;
@@ -47,7 +51,7 @@ class ShareServer
             throw new \RuntimeException('A Swarm server cannot be shared.');
         }
 
-        return DB::transaction(function () use ($source, $team): Server {
+        return DB::transaction(function () use ($source, $team, $permissions): Server {
             Team::ensureServerCapacity($team->id);
 
             // Raw attributes keep the stored form of the proxy JSON.
@@ -56,6 +60,7 @@ class ShareServer
                 'description' => $source->description,
                 'team_id' => $team->id,
                 'shared_from_server_id' => $source->id,
+                'share_permissions' => json_encode(array_map(fn (ServerSharePermission $permission) => $permission->value, $permissions)),
                 ...Arr::only($source->getAttributes(), Server::INHERITED_ATTRIBUTES),
             ]);
             $copy->save();

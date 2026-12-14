@@ -1,7 +1,11 @@
 @props(['server', 'activeMenu', 'activeSubMenu' => null])
 
 @php
-    $serverRouteParameters = ['server_uuid' => $server->uuid];
+    // The team opens pages with its own record of the host. The host-level items work on the server that
+    // manages the host for the team: the source server for a shared copy with the manage permission.
+    $pageServer = $server->recordOfCurrentTeam();
+    $server = $pageServer->managedHost();
+    $serverRouteParameters = ['server_uuid' => $pageServer->uuid];
     $sentinelStatus = $server->sentinelStatus();
     $proxyNotRunning = $server->proxySet() && ($server->proxy->status ?? 'unknown') !== 'running';
     $sentinelStatusStartedAt = $server->sentinel_waiting_since ?? \Illuminate\Support\Carbon::parse($server->sentinel_updated_at);
@@ -222,18 +226,29 @@
         ],
     ];
 
-    // A shared copy shows only what its team owns. The team of the source server manages the host.
-    $sharedCopyRoutes = ['server.show', 'server.advanced', 'server.resources', 'server.command', 'server.destinations', 'server.delete'];
+    // A shared copy shows what its team owns, and what the permissions of the copy allow.
+    $permits = fn (string $permission): bool => $pageServer->sharePermits(\App\Enums\ServerSharePermission::from($permission));
+    $sharedCopyRoutes = [
+        'server.show', 'server.advanced', 'server.resources', 'server.delete',
+        ...($permits('deploy') ? ['server.destinations'] : []),
+        ...($permits('terminal') ? ['server.command'] : []),
+        ...($permits('metrics') ? ['server.metrics'] : []),
+        ...($permits('manage') ? ['server.proxy', 'server.sentinel', 'server.ca-certificate', 'server.docker-images', 'server.docker-cleanup', 'server.log-drains', 'server.security'] : []),
+    ];
     $serverMenuItems = collect($serverMenuItems)
         ->filter(fn (array $item): bool => $item['visible'] ?? true)
-        ->filter(fn (array $item): bool => ! $server->isShared() || in_array($item['route'], $sharedCopyRoutes, true))
+        ->filter(fn (array $item): bool => ! $pageServer->isShared() || in_array($item['route'], $sharedCopyRoutes, true))
+        // Of the security pages only patching is host-level. The other security settings stay with the team that shares the server.
+        ->map(fn (array $item): array => $pageServer->isShared() && $item['route'] === 'server.security'
+            ? [...\Illuminate\Support\Arr::except($item, ['children', 'warning']), 'label' => 'Patching', 'route' => 'server.security.patches', 'icon' => 'refresh']
+            : $item)
         ->values();
     $groupedServerMenuItems = $serverMenuItems->groupBy('group');
 @endphp
 
 @php
     // The main sidebar and the mobile drawer show this menu (see components/navbar.blade.php).
-    registerMainNavContext(0, 'Servers', 'Back to the main menu', $server->name);
+    registerMainNavContext(0, 'Servers', 'Back to the main menu', $pageServer->name);
 @endphp
 
 {{-- Rendered twice: in the page (CSS hides it; it keeps the command palette items), and teleported into the main sidebar.
