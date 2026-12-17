@@ -29,7 +29,7 @@
     [$summaryLabel, $summaryType] = match (true) {
         ! $serverReady => ['Unavailable', 'error'],
         $proxyNeedsAttention || $sentinelNeedsAttention => ['Attention required', 'warning'],
-        default => ['Ready', 'success'],
+        default => ['Operational', 'success'],
     };
 @endphp
 
@@ -69,7 +69,7 @@
                 'bg-error' => ! $serverReady,
             ])></span>
             <span class="flex-1">Server</span>
-            <span>{{ $serverReady ? 'Ready' : 'Unavailable' }}</span>
+            <span>{{ $serverReady ? 'Operational' : 'Unavailable' }}</span>
         </a>
         @if ($server->proxySet())
             {{-- A shared copy shows the proxy status of the host, but its team has no proxy page. --}}
