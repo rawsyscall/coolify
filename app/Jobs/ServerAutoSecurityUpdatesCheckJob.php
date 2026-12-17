@@ -49,6 +49,8 @@ class ServerAutoSecurityUpdatesCheckJob implements ShouldBeEncrypted, ShouldQueu
             || ! $settings->is_auto_security_updates_enabled
             || ! ConfigureAutomaticSecurityUpdates::supportFor($packageManager)
             || $this->server->isTransferredAway()
+            // The team that shares the host manages its updates (see ServerPatchCheckJob).
+            || $this->server->isShared()
             || ! $this->server->isFunctional()
         ) {
             return;

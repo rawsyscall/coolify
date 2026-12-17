@@ -1,7 +1,8 @@
 name: Fork image
 
 # Builds the Coolify image of a fork and pushes it to ghcr.io/<owner>/coolify:<tag or branch>.
-# Push a tag such as 4.7.10-fork, or run the workflow by hand for a branch.
+# Push a tag such as 4.8.0-rc.1-fork.1, or run the workflow by hand for a branch.
+# The part of the tag before "-fork" is the Coolify version of the image. A branch build uses the stable version of release.json.
 # The upstream repository releases with release.yaml instead.
 
 on:
@@ -38,8 +39,14 @@ jobs:
       - name: Read the version, the commit date and hash, and the image name
         id: args
         run: |
+          # release.json names only the last stable version, also on a branch that carries a prerelease of upstream.
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            coolify="${GITHUB_REF_NAME%%-fork*}"
+          else
+            coolify="$(jq -r '.stable.coolify' release.json)"
+          fi
           {
-            echo "coolify=$(jq -r '.stable.coolify' release.json)"
+            echo "coolify=$coolify"
             echo "epoch=$(git log -1 --format=%ct)"
             echo "created=$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ)"
             echo "sha=$(git rev-parse HEAD)"
