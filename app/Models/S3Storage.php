@@ -37,9 +37,9 @@ class S3Storage extends BaseModel
 {
     use Auditable, HasFactory, HasSafeStringAttribute;
 
-    private const CONNECTION_TIMEOUT_SECONDS = 15;
+    public const CONNECTION_TIMEOUT_SECONDS = 15;
 
-    private const REQUEST_TIMEOUT_SECONDS = 15;
+    public const REQUEST_TIMEOUT_SECONDS = 15;
 
     /**
      * Endpoint host suffixes of providers that reject path-style URLs: Alibaba Cloud OSS, Tencent Cloud COS
@@ -67,6 +67,11 @@ class S3Storage extends BaseModel
      * Part of the error of AWS when an upload to an Object Lock bucket has no Content-MD5 or checksum header.
      */
     public const CHECKSUM_REQUIRED_ERROR = 'content-md5 or x-amz-checksum';
+
+    /**
+     * Part of the error of a provider that gets `CompleteMultipartUpload` again while it still completes the upload.
+     */
+    public const MULTIPART_COMPLETION_IN_PROGRESS_ERROR = 'multipart completion is already in progress';
 
     private const MINIO_CLIENT_STAT_TIMEOUT_SECONDS = 60;
 
@@ -140,6 +145,7 @@ class S3Storage extends BaseModel
     ];
 
     protected $casts = [
+        'unusable_email_sent' => 'boolean',
         'type' => BackupStorageType::class,
         'is_usable' => 'boolean',
         'use_path_style_endpoint' => 'boolean',

@@ -10,6 +10,7 @@ use App\Models\ServiceApplication;
 use App\Models\ServiceDatabase;
 use App\Notifications\CustomEmailNotification;
 use App\Notifications\Dto\DiscordMessage;
+use App\Notifications\Dto\GotifyMessage;
 use App\Notifications\Dto\NtfyMessage;
 use App\Notifications\Dto\PushoverMessage;
 use App\Notifications\Dto\SlackMessage;
@@ -59,6 +60,11 @@ class StatusChanged extends CustomEmailNotification implements ThrottledNotifica
             default => ['database', $resource->uuid],
         };
         $this->resource_url = base_url()."/project/{$this->project_uuid}/environment/{$this->environment_uuid}/{$type}/{$uuid}";
+    }
+
+    public function mailResource(object $notifiable): ?Model
+    {
+        return $this->resource;
     }
 
     public function via(object $notifiable): array
@@ -135,6 +141,23 @@ class StatusChanged extends CustomEmailNotification implements ThrottledNotifica
         $message = $this->resource_name.' has been stopped.';
 
         return new NtfyMessage(
+            title: 'Application stopped',
+            message: $message,
+            buttons: [
+                [
+                    'text' => 'Open Application in Coolify',
+                    'url' => $this->resource_url,
+                ],
+            ],
+            level: 'error',
+        );
+    }
+
+    public function toGotify(): GotifyMessage
+    {
+        $message = $this->resource_name.' has been stopped.';
+
+        return new GotifyMessage(
             title: 'Application stopped',
             message: $message,
             buttons: [

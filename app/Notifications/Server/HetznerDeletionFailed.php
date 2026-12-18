@@ -4,9 +4,11 @@ namespace App\Notifications\Server;
 
 use App\Notifications\CustomEmailNotification;
 use App\Notifications\Dto\DiscordMessage;
+use App\Notifications\Dto\GotifyMessage;
 use App\Notifications\Dto\NtfyMessage;
 use App\Notifications\Dto\PushoverMessage;
 use App\Notifications\Dto\SlackMessage;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Notifications\Messages\MailMessage;
 
 class HetznerDeletionFailed extends CustomEmailNotification
@@ -14,6 +16,14 @@ class HetznerDeletionFailed extends CustomEmailNotification
     public function __construct(public int $hetznerServerId, public int $teamId, public string $errorMessage)
     {
         $this->onQueue('high');
+    }
+
+    /**
+     * The email names records of the whole team, so it goes to the members with access to the whole team.
+     */
+    public function mailResource(object $notifiable): ?Model
+    {
+        return $notifiable;
     }
 
     public function via(object $notifiable): array
@@ -61,6 +71,15 @@ class HetznerDeletionFailed extends CustomEmailNotification
     public function toNtfy(): NtfyMessage
     {
         return new NtfyMessage(
+            title: 'Hetzner Server Deletion Failed',
+            level: 'error',
+            message: "[ACTION REQUIRED] Failed to delete Hetzner server #{$this->hetznerServerId}.\n\nError: {$this->errorMessage}\n\nThe server has been removed from Coolify, but may still exist in your Hetzner Cloud account. Please check and manually delete if needed.",
+        );
+    }
+
+    public function toGotify(): GotifyMessage
+    {
+        return new GotifyMessage(
             title: 'Hetzner Server Deletion Failed',
             level: 'error',
             message: "[ACTION REQUIRED] Failed to delete Hetzner server #{$this->hetznerServerId}.\n\nError: {$this->errorMessage}\n\nThe server has been removed from Coolify, but may still exist in your Hetzner Cloud account. Please check and manually delete if needed.",

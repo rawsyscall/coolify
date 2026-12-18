@@ -9,6 +9,7 @@ use App\Models\ApplicationDeploymentQueue;
 use App\Models\EnvironmentVariable;
 use App\Models\StandaloneDocker;
 use App\Services\ImageScan\SecurityCard;
+use App\Services\ProjectConfig\ManagedResources;
 use App\Services\Security\SensitiveDataRedactor;
 use App\Traits\AuditsApplicationSettings;
 use Illuminate\Support\Collection;
@@ -328,7 +329,9 @@ class Show extends Component
      */
     public function downloadAllLogs(): string
     {
-        $this->authorize('update', $this->application);
+        if (! $this->canDownloadAllLogs()) {
+            abort(403);
+        }
 
         $logs = decode_remote_command_output($this->application_deployment_queue, includeAll: true)
             ->map(fn (array $line): string => $line['timestamp'].' '.($line['hidden'] ? '[DEBUG] ' : '').$this->exportLineText($line))
@@ -350,11 +353,47 @@ class Show extends Component
      */
     private function logRedactionSecrets(bool $resolveRemoteSecrets = true): array
     {
-        return EnvironmentVariable::logRedactionSecretsFor(
+        $secrets = EnvironmentVariable::logRedactionSecretsFor(
             $this->application,
             includePreview: (int) $this->application_deployment_queue->pull_request_id !== 0,
             resolveRemoteSecrets: $resolveRemoteSecrets,
         );
+        if (auth()->user()?->cannot('update', $this->application)) {
+            $secrets['known'] = array_values(array_merge($secrets['known'], $this->commandAndConfigurationValues()));
+        }
+
+        return $secrets;
+    }
+
+    /**
+     * The commands and configuration of the application (Application::COMMAND_AND_CONFIGURATION_ATTRIBUTES), as the
+     * deployment writes them into commands and error messages: as stored, on one line, and escaped for `sh -c '...'`.
+     * Only users who can change the application may read them.
+     *
+     * @return list<string>
+     */
+    private function commandAndConfigurationValues(): array
+    {
+        return collect(Application::COMMAND_AND_CONFIGURATION_ATTRIBUTES)
+            ->map(fn (string $attribute) => trim((string) $this->application->getAttribute($attribute)))
+            ->filter()
+            ->flatMap(function (string $value): array {
+                $oneLine = str_replace(["\r\n", "\r", "\n"], ' ', $value);
+
+                return [$value, $oneLine, str_replace("'", "'\\''", $oneLine)];
+            })
+            ->unique()
+            ->values()
+            ->all();
+    }
+
+    /**
+     * Debug lines can contain secrets, so only users who can edit the application may download them.
+     * The coolify.json read-only lock does not hide them.
+     */
+    public function canDownloadAllLogs(): bool
+    {
+        return ManagedResources::canUpdateIgnoringFile(auth()->user(), $this->application);
     }
 
     public function render()

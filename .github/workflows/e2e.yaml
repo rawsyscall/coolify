@@ -74,19 +74,36 @@ jobs:
           generated="$(openssl rand -hex 12)Q$(openssl rand -hex 12 | tr 'a-f' 'A-F')z_9"
           echo "::add-mask::$generated"
           echo "ROOT_USER_PASSWORD=$generated" >> "$GITHUB_ENV"
+          # All tokens of the suite belong to the root user, and the API allows API_RATE_LIMIT (default 200)
+          # requests per minute for each user. The suite sends about 300 requests in its first minute, so raise
+          # the limit for this instance only. The installer keeps the values of an existing .env.
+          sudo mkdir -p /data/coolify/source
+          echo 'API_RATE_LIMIT=1000' | sudo tee /data/coolify/source/.env > /dev/null
           sudo env ROOT_USERNAME=e2e-root ROOT_USER_EMAIL="$ROOT_USER_EMAIL" ROOT_USER_PASSWORD="$generated" \
             REGISTRY_URL=ghcr.io AUTOUPDATE=false bash scripts/install.sh "$IMAGE_TAG"
 
       - name: Wait for the instance
         run: |
+          # The health check can answer before the configuration is ready, so the rate limit check retries too.
+          output='/api/health did not answer'
           for attempt in $(seq 1 60); do
             if curl -fsS "$BASE_URL/api/health"; then
-              exit 0
+              output=$(sudo docker exec coolify php artisan config:show api.rate_limit 2>&1) || true
+              if [ "$(awk '$1 == "api.rate_limit" { print $NF }' <<<"$output")" = 1000 ]; then
+                exit 0
+              fi
             fi
             sleep 10
           done
+          echo "::error::The instance is not ready, or API_RATE_LIMIT is not 1000"
+          echo "$output"
           sudo docker ps -a
           exit 1
+
+      - name: Start an SSH target for the server journeys
+        # A Docker-in-Docker container with sshd on the network of the instance, with its own Docker daemon.
+        # The tests add it as a server; it does not share the proxy or Sentinel of the localhost server.
+        run: bash e2e/ssh-target.sh start coolify >> "$GITHUB_ENV"
 
       - name: Install the test dependencies
         working-directory: e2e

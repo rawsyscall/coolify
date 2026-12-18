@@ -4,37 +4,30 @@ namespace App\Livewire;
 
 use App\Livewire\Concerns\RemembersCanvasView;
 use App\Models\PrivateKey;
-use App\Models\Project;
 use App\Models\Server;
 use App\Models\Star;
 use App\Models\TeamInvitation;
 use App\Services\Access\AccessResolver;
-use App\Services\ImageScan\TeamVulnerabilities;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
+use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Support\Collection;
 use Livewire\Attributes\Locked;
 use Livewire\Component;
 
 class Dashboard extends Component
 {
+    use AuthorizesRequests;
     use RemembersCanvasView;
 
-    /** The dashboard shows only the first projects and servers of the sorted lists. */
+    /** The dashboard shows only the first servers of the sorted list. */
     public const ITEM_LIMIT = 8;
 
-    private const PROJECT_SORT_COLUMNS = ['name', 'resources', 'description'];
-
     private const SERVER_SORT_COLUMNS = ['name', 'description', 'status'];
-
-    public Collection $projects;
 
     public Collection $servers;
 
     public Collection $privateKeys;
-
-    #[Locked]
-    public string $projectSort = 'name-asc';
 
     #[Locked]
     public string $serverSort = 'name-asc';
@@ -44,14 +37,6 @@ class Dashboard extends Component
      */
     #[Locked]
     public bool $showsTeamSections = true;
-
-    /**
-     * UUIDs of the resources the user can see that need a security update now (update_now).
-     *
-     * @var list<string>
-     */
-    #[Locked]
-    public array $securityUpdateNow = [];
 
     public function mount()
     {
@@ -63,48 +48,31 @@ class Dashboard extends Component
             return;
         }
 
-        $this->securityUpdateNow = TeamVulnerabilities::updateNowResources(currentTeam()->id);
         $this->privateKeys = $this->showsTeamSections ? PrivateKey::ownedByCurrentTeamCached() : collect();
         $this->servers = $this->showsTeamSections ? Server::ownedByCurrentTeamCached() : collect();
-        $this->projects = Project::ownedByCurrentTeam()
-            ->with(['environments:id,uuid,name,project_id'])
-            ->withCount([
-                'applications',
-                'services',
-                'postgresqls',
-                'redis',
-                'keydbs',
-                'dragonflies',
-                'clickhouses',
-                'influxdbs',
-                'mongodbs',
-                'mysqls',
-                'mariadbs',
-                'sqlites',
-            ])
-            ->get();
+    }
+
+    /**
+     * Livewire restores the lists from the snapshot on every request after the page load, without a team check.
+     * A page that is still open must stop working for a user who is no longer in the team of these records.
+     */
+    public function hydrate(): void
+    {
+        foreach ($this->servers as $server) {
+            $this->authorize('view', $server);
+        }
     }
 
     public function render()
     {
-        $dashboardProjects = $this->sortedProjects()->take(self::ITEM_LIMIT);
         $dashboardServers = $this->sortedServers()->take(self::ITEM_LIMIT);
 
         return view('livewire.dashboard', [
             'pendingInvitations' => $this->pendingInvitations(),
             'starredResources' => $this->starredResources(),
-            'dashboardProjects' => $dashboardProjects,
             'dashboardServers' => $dashboardServers,
-            'projectResourceCounts' => $dashboardProjects->mapWithKeys(fn (Project $project) => [$project->id => $this->projectResourceCount($project)]),
             'serverStatuses' => $dashboardServers->mapWithKeys(fn (Server $server) => [$server->id => $this->serverStatus($server)]),
         ]);
-    }
-
-    public function setProjectSort(string $sort): void
-    {
-        if ($this->isValidSort($sort, self::PROJECT_SORT_COLUMNS)) {
-            $this->projectSort = $sort;
-        }
     }
 
     public function setServerSort(string $sort): void
@@ -178,14 +146,6 @@ class Dashboard extends Component
             ->values();
     }
 
-    private function projectResourceCount(Project $project): int
-    {
-        return $project->applications_count + $project->services_count + $project->postgresqls_count
-            + $project->redis_count + $project->keydbs_count + $project->dragonflies_count
-            + $project->clickhouses_count + $project->influxdbs_count + $project->mongodbs_count + $project->mysqls_count
-            + $project->mariadbs_count + $project->sqlites_count;
-    }
-
     /**
      * @return array{0: string, 1: 'success'|'warning'|'error'} label and badge type
      */
@@ -202,18 +162,6 @@ class Dashboard extends Component
             $proxyNeedsAttention || $sentinelNeedsAttention => ['Attention required', 'warning'],
             default => ['Operational', 'success'],
         };
-    }
-
-    /**
-     * @return Collection<int, Project>
-     */
-    private function sortedProjects(): Collection
-    {
-        return $this->sortItems($this->projects, $this->projectSort, fn (Project $project, string $column): int|string => match ($column) {
-            'resources' => $this->projectResourceCount($project),
-            'description' => (string) $project->description,
-            default => $project->name,
-        });
     }
 
     /**
@@ -254,19 +202,10 @@ class Dashboard extends Component
     }
 
     /**
-     * "1 resource needs a security update now." / "3 resources need a security update now."
-     */
-    public static function securityCalloutTitle(int $count): string
-    {
-        return $count === 1
-            ? '1 resource needs a security update now.'
-            : "{$count} resources need a security update now.";
-    }
-
-    /**
      * Unexpired invitations for the user's email to teams the user has not joined yet.
      *
      * Uses hasExpired() instead of isValid() so rendering never deletes invitations or users.
+     * An account that an invitation created sees none: it accepts only with the link that the invitation sent.
      *
      * @return Collection<int, TeamInvitation>
      */
@@ -274,7 +213,7 @@ class Dashboard extends Component
     {
         $user = auth()->user();
 
-        if (! $user) {
+        if (! $user || $user->created_by_invitation) {
             return collect();
         }
 

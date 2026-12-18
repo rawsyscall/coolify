@@ -11,6 +11,8 @@ use App\Models\StandaloneDocker;
 use App\Models\SwarmDocker;
 use App\Rules\ValidIpAllowlist;
 use App\Support\DomainPortOverrides;
+use App\Support\ServiceEndpoint;
+use App\Support\ServiceEndpoints;
 use App\Support\ValidationPatterns;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Collection;
@@ -303,6 +305,22 @@ function containerIdsByOwnerScript(string $type, string $uuid, array $extraFilte
     return 'container_ids=$({ '.implode('; ', $commands).'; } | sort -u)';
 }
 
+/**
+ * The pull requests (other than 0) that the `coolify.pullRequestId` labels of a container name, read from the
+ * comma-joined labels of `docker ps`. Coolify sets this label on every container that it starts, but a container
+ * also gets the labels of its image: an image can add a key that ends with `coolify.pullRequestId`, and a label value
+ * can contain `,coolify.pullRequestId=0`, because `docker ps` does not escape commas. So a container counts as a
+ * preview when any of these labels names a pull request.
+ *
+ * @return list<int>
+ */
+function containerPreviewPullRequestIds(string $labels): array
+{
+    preg_match_all('/(?:^|,)coolify\.pullRequestId=(\d+)/', $labels, $matches);
+
+    return array_values(array_unique(array_filter(array_map('intval', $matches[1]), fn (int $id) => $id !== 0)));
+}
+
 function oneContainerPerComposeService(Collection $containers): Collection
 {
     return $containers->unique(function ($container): string {
@@ -333,18 +351,10 @@ function getCurrentApplicationContainerStatus(Server $server, Application $appli
         $containers = containersOwnedBy($server, 'application', $application);
 
         $containers = $containers->map(function ($container) use ($pullRequestId, $includePullrequests) {
-            $labels = data_get($container, 'Labels');
-            $containerName = data_get($container, 'Names');
-            $hasPrLabel = str($labels)->contains('coolify.pullRequestId=');
-            $prLabelValue = null;
-
-            if ($hasPrLabel) {
-                preg_match('/coolify\.pullRequestId=(\d+)/', $labels, $matches);
-                $prLabelValue = $matches[1] ?? null;
-            }
+            $previewPullRequestIds = containerPreviewPullRequestIds((string) data_get($container, 'Labels'));
 
             // Treat pullRequestId=0 or missing label as base deployment (convention: 0 = no PR)
-            $isBaseDeploy = ! $hasPrLabel || (int) $prLabelValue === 0;
+            $isBaseDeploy = $previewPullRequestIds === [];
 
             // If we're looking for a specific PR and this is a base deployment, exclude it
             if ($pullRequestId !== null && $pullRequestId !== 0 && $isBaseDeploy) {
@@ -359,7 +369,7 @@ function getCurrentApplicationContainerStatus(Server $server, Application $appli
             if ($includePullrequests) {
                 return $container;
             }
-            if ($pullRequestId !== null && $pullRequestId !== 0 && (int) $prLabelValue === $pullRequestId) {
+            if ($pullRequestId !== null && $pullRequestId !== 0 && in_array($pullRequestId, $previewPullRequestIds, true)) {
                 return $container;
             }
 
@@ -387,6 +397,37 @@ function selectServingContainer(Collection $containers): ?array
     return ($ready->isEmpty() ? $running : $ready)
         ->sortByDesc(fn ($container) => strtotime((string) data_get($container, 'CreatedAt')) ?: 0)
         ->first();
+}
+
+/**
+ * Map running Docker Compose containers to the names Sentinel records their metrics under.
+ *
+ * Sentinel keys container metrics by the `coolify.name` label and falls back to the container
+ * name, so containers deployed from a raw compose file (without that label) are still found.
+ *
+ * @param  Collection<int, array<string, mixed>>  $containers  Rows of `docker ps --format '{{json .}}'`.
+ * @return array<string, string> Compose service names keyed by Sentinel container name.
+ */
+function mapComposeContainersToMetricsNames(Collection $containers): array
+{
+    $metricsContainers = $containers
+        ->filter(fn ($container) => data_get($container, 'State') === 'running')
+        ->mapWithKeys(function ($container) {
+            $labels = format_docker_labels_to_json(data_get($container, 'Labels') ?: []);
+            $name = $labels->get('coolify.name') ?: data_get($container, 'Names');
+            if (! is_string($name) || ! ValidationPatterns::isValidContainerName($name)) {
+                return [];
+            }
+
+            return [$name => $labels->get('com.docker.compose.service') ?: $name];
+        });
+
+    $duplicateServices = $metricsContainers->duplicates();
+
+    return $metricsContainers
+        ->map(fn ($service, $name) => $duplicateServices->containsStrict($service) ? $name : $service)
+        ->sort()
+        ->all();
 }
 
 function getCurrentServiceContainerStatus(Server $server, Service $service): Collection
@@ -760,6 +801,25 @@ function generateApplicationContainerName(Application $application, $pull_reques
 }
 
 /**
+ * Stable `coolify.name` label of a Docker Compose application container.
+ *
+ * Sentinel records container metrics under this label. Unlike the container name, it does not
+ * change between deployments, so each compose service keeps a single metrics history.
+ * defaultLabels() slugs the label, which maps service names such as `queue_worker` and
+ * `queue-worker` to the same value. A service name that the slug changes gets a short hash of
+ * the original name, so each service keeps its own metrics.
+ */
+function generateComposeContainerMetricsName(Application $application, string $serviceName, int $pullRequestId = 0): string
+{
+    $name = Str::slug($serviceName);
+    if ($name !== $serviceName) {
+        $name .= '-'.substr(hash('sha256', $serviceName), 0, 8);
+    }
+
+    return addPreviewDeploymentSuffix("{$name}-{$application->uuid}", $pullRequestId);
+}
+
+/**
  * Generated (rolling update) container names end with the timestamp from generateApplicationContainerName(),
  * and with the number of the replica when the application has replicas.
  * Drop the legacy pattern once containers created before the ISO 8601 suffix are gone.
@@ -832,101 +892,32 @@ function defaultLabels(string $uuid, $name, string $projectName, string $resourc
 function generateServiceSpecificFqdns(ServiceApplication|Application $resource)
 {
     if ($resource->getMorphClass() === ServiceApplication::class) {
-        $uuid = data_get($resource, 'uuid');
         $server = data_get($resource, 'service.server');
         $environment_variables = data_get($resource, 'service.environment_variables');
-        $type = $resource->serviceType();
-    } elseif ($resource->getMorphClass() === Application::class) {
-        $uuid = data_get($resource, 'uuid');
+    } else {
         $server = data_get($resource, 'destination.server');
         $environment_variables = data_get($resource, 'environment_variables');
-        $type = $resource->serviceType();
     }
-    if (is_null($server) || is_null($type)) {
+    $endpoints = collect(ServiceEndpoints::for($resource));
+    if (is_null($server) || $endpoints->isEmpty()) {
         return collect([]);
     }
     $variables = collect($environment_variables);
-    $payload = collect([]);
-    switch ($type) {
-        case $type?->contains(['minio', 'pgsty/silo']):
-            $MINIO_BROWSER_REDIRECT_URL = $variables->where('key', 'MINIO_BROWSER_REDIRECT_URL')->first();
-            $MINIO_SERVER_URL = $variables->where('key', 'MINIO_SERVER_URL')->first();
-
-            if (is_null($MINIO_BROWSER_REDIRECT_URL) || is_null($MINIO_SERVER_URL)) {
-                return collect([]);
-            }
-
-            if (str($MINIO_BROWSER_REDIRECT_URL->value ?? '')->isEmpty()) {
-                $MINIO_BROWSER_REDIRECT_URL->update([
-                    'value' => generateUrl(server: $server, random: 'console-'.$uuid, forceHttps: true),
-                ]);
-            }
-            if (str($MINIO_SERVER_URL->value ?? '')->isEmpty()) {
-                $MINIO_SERVER_URL->update([
-                    'value' => generateUrl(server: $server, random: 'minio-'.$uuid, forceHttps: true),
-                ]);
-            }
-            $payload = collect([
-                $MINIO_BROWSER_REDIRECT_URL->value.':9001',
-                $MINIO_SERVER_URL->value.':9000',
-            ]);
-            break;
-        case $type?->contains('logto'):
-            $LOGTO_ENDPOINT = $variables->where('key', 'LOGTO_ENDPOINT')->first();
-            $LOGTO_ADMIN_ENDPOINT = $variables->where('key', 'LOGTO_ADMIN_ENDPOINT')->first();
-
-            if (is_null($LOGTO_ENDPOINT) || is_null($LOGTO_ADMIN_ENDPOINT)) {
-                return collect([]);
-            }
-
-            if (str($LOGTO_ENDPOINT->value ?? '')->isEmpty()) {
-                $LOGTO_ENDPOINT->update([
-                    'value' => generateUrl(server: $server, random: 'logto-'.$uuid),
-                ]);
-            }
-            if (str($LOGTO_ADMIN_ENDPOINT->value ?? '')->isEmpty()) {
-                $LOGTO_ADMIN_ENDPOINT->update([
-                    'value' => generateUrl(server: $server, random: 'logto-admin-'.$uuid),
-                ]);
-            }
-            $payload = collect([
-                $LOGTO_ENDPOINT->value.':3001',
-                $LOGTO_ADMIN_ENDPOINT->value.':3002',
-            ]);
-            break;
-        case $type?->contains('garage'):
-            $GARAGE_S3_API_URL = $variables->where('key', 'GARAGE_S3_API_URL')->first();
-            $GARAGE_WEB_URL = $variables->where('key', 'GARAGE_WEB_URL')->first();
-            $GARAGE_ADMIN_URL = $variables->where('key', 'GARAGE_ADMIN_URL')->first();
-
-            if (is_null($GARAGE_S3_API_URL) || is_null($GARAGE_WEB_URL) || is_null($GARAGE_ADMIN_URL)) {
-                return collect([]);
-            }
-
-            if (str($GARAGE_S3_API_URL->value ?? '')->isEmpty()) {
-                $GARAGE_S3_API_URL->update([
-                    'value' => generateUrl(server: $server, random: 's3-'.$uuid, forceHttps: true),
-                ]);
-            }
-            if (str($GARAGE_WEB_URL->value ?? '')->isEmpty()) {
-                $GARAGE_WEB_URL->update([
-                    'value' => generateUrl(server: $server, random: 'web-'.$uuid, forceHttps: true),
-                ]);
-            }
-            if (str($GARAGE_ADMIN_URL->value ?? '')->isEmpty()) {
-                $GARAGE_ADMIN_URL->update([
-                    'value' => generateUrl(server: $server, random: 'admin-'.$uuid, forceHttps: true),
-                ]);
-            }
-            $payload = collect([
-                $GARAGE_S3_API_URL->value.':3900',
-                $GARAGE_WEB_URL->value.':3902',
-                $GARAGE_ADMIN_URL->value.':3903',
-            ]);
-            break;
+    $endpointVariables = $endpoints->map(fn (ServiceEndpoint $endpoint) => $variables->where('key', $endpoint->envKey)->first());
+    if ($endpointVariables->contains(null)) {
+        return collect([]);
     }
 
-    return $payload;
+    return $endpoints->map(function (ServiceEndpoint $endpoint, int $index) use ($endpointVariables, $server, $resource): string {
+        $variable = $endpointVariables[$index];
+        if (str($variable->value ?? '')->isEmpty()) {
+            $variable->update([
+                'value' => generateUrl(server: $server, random: $endpoint->urlPrefix.$resource->uuid, forceHttps: $endpoint->forceHttps),
+            ]);
+        }
+
+        return $variable->value.':'.$endpoint->port;
+    });
 }
 
 /**
@@ -959,7 +950,7 @@ function caddySiteAddress(string $scheme, string $host, bool $isForceHttpsEnable
     return "{$scheme}://{$host}";
 }
 
-function fqdnLabelsForCaddy(string $network, string $uuid, Collection $domains, bool $is_force_https_enabled = false, $onlyPort = null, ?Collection $serviceLabels = null, ?bool $is_gzip_enabled = true, ?bool $is_stripprefix_enabled = true, ?string $service_name = null, ?string $image = null, string $redirect_direction = 'both', ?string $predefinedPort = null, bool $is_http_basic_auth_enabled = false, ?string $http_basic_auth_username = null, ?string $http_basic_auth_password = null, ?Collection $noindex_domains = null, bool $is_traffic_analytics_enabled = false, array $domainPortOverrides = [], bool $supports_log_append = false, bool $supports_basic_auth_directive = false, ?int $http_basic_auth_bcrypt_cost = null, array $http_basic_auth_argon2id_options = [], bool $is_permanent_redirect_enabled = false, ?string $ip_allowlist = null, array $load_balancer = [])
+function fqdnLabelsForCaddy(string $network, string $uuid, Collection $domains, bool $is_force_https_enabled = false, $onlyPort = null, ?Collection $serviceLabels = null, ?bool $is_gzip_enabled = true, ?bool $is_stripprefix_enabled = true, ?string $service_name = null, ?string $image = null, string $redirect_direction = 'both', ?string $predefinedPort = null, bool $is_http_basic_auth_enabled = false, ?string $http_basic_auth_username = null, ?string $http_basic_auth_password = null, ?Collection $noindex_domains = null, bool $is_traffic_analytics_enabled = false, array $domainPortOverrides = [], bool $supports_log_append = false, bool $supports_basic_auth_directive = false, ?int $http_basic_auth_bcrypt_cost = null, array $http_basic_auth_argon2id_options = [], bool $is_permanent_redirect_enabled = false, ?string $ip_allowlist = null, bool $is_retry_enabled = false, array $load_balancer = [])
 {
     $labels = collect([]);
     if ($serviceLabels) {
@@ -1014,6 +1005,11 @@ function fqdnLabelsForCaddy(string $network, string $uuid, Collection $domains, 
             $labels->push("caddy_{$loop}.{$handle}.{$loop}_reverse_proxy={{upstreams}}");
         }
         $labels->push("caddy_{$loop}.{$handle}.{$loop}_reverse_proxy.stream_close_delay=".CADDY_STREAM_CLOSE_DELAY);
+        if ($is_retry_enabled) {
+            // A failed connection, for example to the old container that stops during a rolling
+            // update, is retried on another upstream. Caddy always retries a connection that failed.
+            $labels->push("caddy_{$loop}.{$handle}.{$loop}_reverse_proxy.lb_try_duration=5s");
+        }
         foreach ($load_balancer as $option => $value) {
             $labels->push("caddy_{$loop}.{$handle}.{$loop}_reverse_proxy.{$option}={$value}");
         }
@@ -1138,7 +1134,7 @@ function traefikLoadBalancerLabels(string $service, array $options, bool $secure
     return collect($options)->map(fn (string $value, string $option): string => "traefik.http.services.{$service}.loadbalancer.{$option}={$value}")->values()->all();
 }
 
-function fqdnLabelsForTraefik(string $uuid, Collection $domains, bool $is_force_https_enabled = false, $onlyPort = null, ?Collection $serviceLabels = null, ?bool $is_gzip_enabled = true, ?bool $is_stripprefix_enabled = true, ?string $service_name = null, bool $generate_unique_uuid = false, ?string $image = null, string $redirect_direction = 'both', bool $is_http_basic_auth_enabled = false, ?string $http_basic_auth_username = null, ?string $http_basic_auth_password = null, ?Collection $noindex_domains = null, bool $escape_redirect_replacement_for_compose = true, array $domainPortOverrides = [], ?string $certificate_resolver = 'letsencrypt', ?int $http_basic_auth_bcrypt_cost = null, bool $is_permanent_redirect_enabled = false, ?string $ip_allowlist = null, array $load_balancer = [])
+function fqdnLabelsForTraefik(string $uuid, Collection $domains, bool $is_force_https_enabled = false, $onlyPort = null, ?Collection $serviceLabels = null, ?bool $is_gzip_enabled = true, ?bool $is_stripprefix_enabled = true, ?string $service_name = null, bool $generate_unique_uuid = false, ?string $image = null, string $redirect_direction = 'both', bool $is_http_basic_auth_enabled = false, ?string $http_basic_auth_username = null, ?string $http_basic_auth_password = null, ?Collection $noindex_domains = null, bool $escape_redirect_replacement_for_compose = true, array $domainPortOverrides = [], ?string $certificate_resolver = 'letsencrypt', ?int $http_basic_auth_bcrypt_cost = null, bool $is_permanent_redirect_enabled = false, ?string $ip_allowlist = null, bool $is_retry_enabled = false, array $load_balancer = [])
 {
     $labels = collect([]);
     $labels->push('traefik.enable=true');
@@ -1199,6 +1195,14 @@ function fqdnLabelsForTraefik(string $uuid, Collection $domains, bool $is_force_
         })->flatten()
             ->filter()
             ->unique();
+    }
+    if ($is_retry_enabled) {
+        // Sends a request to another container when the connection fails, for example to the old
+        // container that stops during a rolling update. Traefik does not retry after a response.
+        // A retry can pick the old container again under load; 3 attempts left about 5% of the
+        // requests failing in a live test, 5 attempts less than 1% (#8627).
+        $labels->push("traefik.http.middlewares.retry-{$uuid}.retry.attempts=5");
+        $middlewares_from_labels->push("retry-{$uuid}");
     }
     foreach ($domains as $loop => $domain) {
         try {
@@ -1469,7 +1473,9 @@ function generateLabelsApplication(Application $application, ?ApplicationPreview
                             http_basic_auth_bcrypt_cost: $application->http_basic_auth_bcrypt_cost,
                             ip_allowlist: $application->ip_allowlist,
                             noindex_domains: $noindexDomains,
+                            escape_redirect_replacement_for_compose: false,
                             domainPortOverrides: $application->domain_port_overrides ?? [],
+                            is_retry_enabled: true,
                             certificate_resolver: $application->destination->server->traefikCertificateResolver($application->settings?->traefik_certificate_resolver),
                             load_balancer: $loadBalancer->traefikOptions(),
                         ));
@@ -1496,6 +1502,7 @@ function generateLabelsApplication(Application $application, ?ApplicationPreview
                             supports_log_append: $application->destination->server->caddySupportsLogAppend(),
                             supports_basic_auth_directive: $application->destination->server->caddySupportsBasicAuthDirective(),
                             domainPortOverrides: $application->domain_port_overrides ?? [],
+                            is_retry_enabled: true,
                             load_balancer: $loadBalancer->caddyOptions(),
                         ));
                         break;
@@ -1518,6 +1525,7 @@ function generateLabelsApplication(Application $application, ?ApplicationPreview
                     noindex_domains: $noindexDomains,
                     escape_redirect_replacement_for_compose: false,
                     domainPortOverrides: $application->domain_port_overrides ?? [],
+                    is_retry_enabled: true,
                     certificate_resolver: $application->destination->server->traefikCertificateResolver($application->settings?->traefik_certificate_resolver),
                     load_balancer: $loadBalancer->traefikOptions(),
                 ));
@@ -1542,6 +1550,7 @@ function generateLabelsApplication(Application $application, ?ApplicationPreview
                     supports_log_append: $application->destination->server->caddySupportsLogAppend(),
                     supports_basic_auth_directive: $application->destination->server->caddySupportsBasicAuthDirective(),
                     domainPortOverrides: $application->domain_port_overrides ?? [],
+                    is_retry_enabled: true,
                     load_balancer: $loadBalancer->caddyOptions(),
                 ));
             }
@@ -2281,10 +2290,20 @@ function escapeBashDoubleQuoted(?string $value): string
     //   - $0-$9 (positional parameters)
     // Invalid patterns to escape: $&, $#, $$, $*, $@, $!, $(, etc.
 
+    // Every other ${...} is escaped too. Bash evaluates the value of a variable, and runs the command
+    // substitutions in it, for ${VAR@P}, ${!VAR}, ${VAR:offset} and ${VAR[index]}, and runs a process
+    // substitution in a word. ${VAR:=word} assigns another variable. A brace that the value does not close
+    // would take the lines after it in the sourced file as its word.
+    // The word of ${VAR:-word}, ${VAR:+word} and ${VAR:?word} (with or without the colon, the forms that Docker
+    // Compose also interpolates) is plain text plus $VAR and ${VAR}: no backslash (by now every quote and
+    // backtick has one), single quote, brace, <( or >(.
+    $name = '[a-zA-Z_][a-zA-Z0-9_]*';
+    $word = '(?:[^\\\\\'${}<>]++|[<>](?!\()|\$[a-zA-Z_0-9]|\$\{'.$name.'\})*+';
+
     // Match $ followed by anything that's NOT a valid variable start
-    // Valid variable starts: letter, underscore, digit (for $0-$9), or open brace
+    // Valid variable starts: letter, underscore, digit (for $0-$9), or a complete brace expansion
     $escaped = preg_replace(
-        '/\$(?![a-zA-Z_0-9{])/',
+        '/\$(?![a-zA-Z_0-9]|\{'.$name.'(?::?[-+?]'.$word.')?\})/',
         '\\\$',
         $escaped
     );
@@ -2375,6 +2394,26 @@ function injectDockerComposeFlags(string $command, string $composeFilePath, stri
 
     // Replace only first occurrence to avoid modifying comments/strings/chained commands
     return preg_replace('/docker\s+compose/', $dockerComposeReplacement, $command, 1);
+}
+
+/**
+ * Whether a custom Docker Compose command reads only the Compose file and the .env file that
+ * injectDockerComposeFlags() adds: one `docker compose` command, not chained, without its own file, env file
+ * or project directory option. Quotes are ignored, as the shell removes them.
+ */
+function dockerComposeCommandReadsOnlyInjectedFiles(string $command): bool
+{
+    $words = preg_split('/\s+/', trim(str_replace(['"', "'"], ' ', $command)));
+    if (array_slice($words, 0, 2) !== ['docker', 'compose'] || str_contains($command, '&&') || str_contains($command, '||')) {
+        return false;
+    }
+    foreach ($words as $word) {
+        if (preg_match('/^(?:-[^-]*f|--(?:file|env-file|project-directory)(?:=|$))/', $word) === 1) {
+            return false;
+        }
+    }
+
+    return true;
 }
 
 /**

@@ -6,9 +6,11 @@ use App\Enums\BackupTrigger;
 use App\Models\ScheduledDatabaseBackup;
 use App\Notifications\CustomEmailNotification;
 use App\Notifications\Dto\DiscordMessage;
+use App\Notifications\Dto\GotifyMessage;
 use App\Notifications\Dto\NtfyMessage;
 use App\Notifications\Dto\PushoverMessage;
 use App\Notifications\Dto\SlackMessage;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Notifications\Messages\MailMessage;
 
 class BackupSuccess extends CustomEmailNotification
@@ -26,6 +28,11 @@ class BackupSuccess extends CustomEmailNotification
 
         $this->name = $database->name;
         $this->frequency = $backup->frequency;
+    }
+
+    public function mailResource(object $notifiable): ?Model
+    {
+        return $this->database instanceof Model ? $this->database : null;
     }
 
     public function via(object $notifiable): array
@@ -82,6 +89,15 @@ class BackupSuccess extends CustomEmailNotification
     public function toNtfy(): NtfyMessage
     {
         return new NtfyMessage(
+            title: 'Database backup successful',
+            level: 'success',
+            message: "Database backup for {$this->name} (db:{$this->database_name}) was successful.\n\nFrequency: {$this->frequency}.",
+        );
+    }
+
+    public function toGotify(): GotifyMessage
+    {
+        return new GotifyMessage(
             title: 'Database backup successful',
             level: 'success',
             message: "Database backup for {$this->name} (db:{$this->database_name}) was successful.\n\nFrequency: {$this->frequency}.",

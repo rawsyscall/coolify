@@ -26,7 +26,7 @@ uses(RefreshDatabase::class);
 beforeEach(function () {
     config(['app.maintenance.store' => 'array', 'cache.default' => 'array']);
     Bus::fake();
-    InstanceSettings::unguarded(fn () => InstanceSettings::updateOrCreate(['id' => 0], ['id' => 0]));
+    InstanceSettings::unguarded(fn () => InstanceSettings::updateOrCreate(['id' => 0], ['is_api_enabled' => true]));
 
     $this->team = Team::factory()->create();
     $this->user = User::factory()->create();
@@ -818,6 +818,50 @@ test('rejects host paths when updating persistent storage through the API', func
     expect($storage->refresh()->host_path)->toBeNull();
 })->with(['application', 'database', 'service']);
 
+describe('file storage that the Compose file does not mount anymore', function () {
+    beforeEach(function () {
+        $this->application = createTestApplication($this);
+        $this->detached = LocalFileVolume::create([
+            'fs_path' => $this->application->workdir().'/old.conf',
+            'mount_path' => '/app/old.conf',
+            'content' => 'old',
+            'is_directory' => false,
+            'compose_status' => LocalFileVolume::COMPOSE_STATUS_DETACHED,
+            'resource_id' => $this->application->id,
+            'resource_type' => $this->application->getMorphClass(),
+        ]);
+    });
+
+    test('delete removes only the row and keeps the file on the server', function () {
+        $this->withHeaders(['Authorization' => 'Bearer '.$this->bearerToken])
+            ->deleteJson("/api/v1/applications/{$this->application->uuid}/storages/{$this->detached->uuid}")
+            ->assertOk();
+
+        expect(LocalFileVolume::find($this->detached->id))->toBeNull();
+        Process::assertNotRan(fn ($process) => str_contains(remoteProcessScript($process), 'old.conf'));
+    });
+
+    test('update is rejected', function () {
+        $this->withHeaders(['Authorization' => 'Bearer '.$this->bearerToken])
+            ->patchJson("/api/v1/applications/{$this->application->uuid}/storages", [
+                'uuid' => $this->detached->uuid,
+                'type' => 'file',
+                'content' => 'new',
+            ])
+            ->assertUnprocessable();
+
+        expect($this->detached->fresh()->content)->toBe('old');
+    });
+
+    test('the server writes and deletes skip it', function () {
+        $this->detached->saveStorageOnServer($this->server);
+        $this->detached->deleteStorageOnServer($this->server);
+        getFilesystemVolumesFromServer($this->application->fresh());
+
+        Process::assertNotRan(fn ($process) => str_contains(remoteProcessScript($process), 'old.conf'));
+    });
+});
+
 test('rejects a second persistent storage with the same name through the API', function (string $resourceType) {
     if ($resourceType === 'application') {
         $resource = createTestApplication($this);
@@ -845,7 +889,7 @@ test('rejects a second persistent storage with the same name through the API', f
     $this->withHeaders($headers)
         ->postJson($url, array_merge($payload, ['type' => 'persistent', 'name' => 'data', 'mount_path' => '/data2']))
         ->assertUnprocessable()
-        ->assertJsonPath('errors.name', 'The name is in use by another storage of this resource.');
+        ->assertJsonPath('errors.name', ['The name is in use by another storage of this resource.']);
 
     expect($resource->persistentStorages()->where('mount_path', '/data2')->exists())->toBeFalse();
 })->with(['application', 'database', 'service']);
@@ -877,7 +921,7 @@ test('rejects renaming a persistent storage to the name of another storage throu
     $this->withHeaders($headers)
         ->patchJson($url, ['uuid' => $second->uuid, 'type' => 'persistent', 'name' => 'first'])
         ->assertUnprocessable()
-        ->assertJsonPath('errors.name', 'The name is in use by another storage of this resource.');
+        ->assertJsonPath('errors.name', ['The name is in use by another storage of this resource.']);
 
     expect($second->refresh()->name)->toBe('second');
 
@@ -887,3 +931,22 @@ test('rejects renaming a persistent storage to the name of another storage throu
 
     expect($second->refresh()->mount_path)->toBe('/moved');
 })->with(['application', 'database']);
+
+describe('storage responses for a read-only member', function () {
+    test('do not include the owning resource or the saved proxy configuration of its server', function (string $type) {
+        $this->server->forceFill(['proxy' => ['type' => 'TRAEFIK', 'last_saved_proxy_configuration' => 'CF_DNS_API_TOKEN=zzfix-dns-secret']])->save();
+        $resource = $type === 'applications' ? createTestApplication($this) : createTestDatabase($this);
+        foreach ([LocalPersistentVolume::class => ['name' => $resource->uuid.'-vol', 'mount_path' => '/data'], LocalFileVolume::class => ['fs_path' => '/tmp/app.conf', 'mount_path' => '/app.conf', 'content' => 'x', 'is_directory' => false]] as $model => $attributes) {
+            $model::create([...$attributes, 'resource_id' => $resource->id, 'resource_type' => $resource->getMorphClass()]);
+        }
+        $member = User::factory()->create();
+        $this->team->members()->attach($member->id, ['role' => 'member']);
+        $token = $member->createToken('member-read', ['read'], null, $this->team->id)->plainTextToken;
+
+        $response = $this->withToken($token)->getJson("/api/v1/{$type}/{$resource->uuid}/storages")->assertOk();
+
+        expect($response->getContent())->not->toContain('zzfix-dns-secret')
+            ->and($response->json('file_storages.0'))->not->toHaveKey('resource')
+            ->and($response->json('persistent_storages.0'))->not->toHaveKey('resource');
+    })->with(['applications', 'databases']);
+});

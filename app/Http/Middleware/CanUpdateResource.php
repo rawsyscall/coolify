@@ -55,7 +55,8 @@ class CanUpdateResource
     {
         $resource = $this->resourceFromRoute($request);
 
-        if (! $resource) {
+        // A record that the user cannot see, for example one of another team, is not found.
+        if (! $resource || ! Gate::allows('view', $resource)) {
             abort(404, 'Resource not found.');
         }
         // Patching is a host-level page: the team of a shared copy with the patching permission works on the source server.

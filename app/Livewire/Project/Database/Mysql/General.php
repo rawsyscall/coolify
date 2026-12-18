@@ -72,7 +72,7 @@ class General extends Component
             'image' => ['required', 'string', 'max:255', new DockerImageFormat],
             'portsMappings' => ValidationPatterns::portMappingRules(),
             'isPublic' => 'nullable|boolean',
-            'publicPort' => 'nullable|integer|min:1|max:65535',
+            'publicPort' => 'nullable|required_if:isPublic,true|integer|min:1|max:65535',
             'publicPortTimeout' => 'nullable|integer|min:1',
             'isLogDrainEnabled' => 'nullable|boolean',
             'customDockerRunOptions' => 'nullable',
@@ -91,6 +91,7 @@ class General extends Component
                 ...ValidationPatterns::databasePasswordMessages('mysqlPassword', 'MySQL Password'),
                 ...ValidationPatterns::databaseIdentifierMessages('mysqlDatabase', 'MySQL Database'),
                 'image.required' => 'The Docker Image field is required.',
+                'publicPort.required_if' => 'The Public Port is required when the database is public.',
                 'publicPort.integer' => 'The Public Port must be an integer.',
                 'publicPort.min' => 'The Public Port must be at least 1.',
                 'publicPort.max' => 'The Public Port must not exceed 65535.',
@@ -237,6 +238,12 @@ class General extends Component
             $this->syncData(true);
             if ($this->isPublic) {
                 StartDatabaseProxy::run($this->database);
+                if (! $this->database->is_public) {
+                    $this->isPublic = false;
+                    $this->dispatch('error', "Public port {$this->publicPort} is already in use on the server.");
+
+                    return;
+                }
                 $this->dispatch('success', 'Database is now publicly accessible.');
             } else {
                 StopDatabaseProxy::run($this->database);

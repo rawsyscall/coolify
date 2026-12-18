@@ -2,7 +2,6 @@
 
 namespace App\Livewire\Server;
 
-use App\Actions\Server\StopSentinel;
 use App\Enums\ServerRole;
 use App\Events\ServerReachabilityChanged;
 use App\Models\CloudProviderToken;
@@ -567,13 +566,6 @@ class Show extends Component
                 return;
             }
 
-            if ($newRole === ServerRole::DEPLOYMENT && ! Server::buildServers($this->server->team_id)->whereKeyNot($this->server->id)->exists()) {
-                $this->serverRole = $currentRole->value;
-                $this->dispatch('error', 'Add a usable build server before you set this server to deployments only.');
-
-                return;
-            }
-
             if ($newRole === ServerRole::BOTH && $currentRole !== ServerRole::BOTH) {
                 $this->pendingServerRole = $newRole->value;
                 $this->serverRole = $currentRole->value;
@@ -602,14 +594,17 @@ class Show extends Component
 
     private function saveServerRole(ServerRole $role): void
     {
+        $settings = $this->server->settings;
+        // Read before the new role is set: the settings model turns Sentinel off when it saves a build server.
+        $disablesSentinel = $role === ServerRole::BUILD && ($settings->is_metrics_enabled || $settings->is_sentinel_enabled);
         $this->serverRole = $role->value;
-        $this->server->settings->server_role = $role;
-        $this->server->settings->is_build_server = $role === ServerRole::BUILD;
-        if ($role === ServerRole::BUILD && $this->server->isSentinelEnabled()) {
+        $settings->server_role = $role;
+        $settings->is_build_server = $role === ServerRole::BUILD;
+        if ($role === ServerRole::BUILD) {
             $this->isMetricsEnabled = false;
             $this->isSentinelDebugEnabled = false;
-            $this->server->settings->is_sentinel_enabled = false;
-            StopSentinel::dispatch($this->server);
+        }
+        if ($disablesSentinel) {
             $this->dispatch('info', 'Sentinel has been disabled as build servers cannot run Sentinel.');
         }
         $this->submit();

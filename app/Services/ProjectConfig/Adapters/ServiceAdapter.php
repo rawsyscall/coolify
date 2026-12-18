@@ -53,6 +53,7 @@ class ServiceAdapter implements ResourceAdapter
         'traefik_certificate_resolver' => ['traefik_certificate_resolver', null, 'string'],
         'is_permanent_redirect_enabled' => ['is_permanent_redirect_enabled', false, 'boolean'],
         'domain_port_overrides' => ['domain_port_overrides', null, 'object'],
+        'domain_endpoints' => ['domain_endpoints', null, 'object'],
         'noindex_domains' => ['noindex_domains', null, 'array'],
     ];
 
@@ -215,7 +216,7 @@ class ServiceAdapter implements ResourceAdapter
         return Service::query()->where('environment_id', $environment->id)->whereNull('config_key')->where('id', '!=', 0)->orderBy('id')->get();
     }
 
-    public function canonical(string $key, array $desired): array
+    public function canonical(string $key, array $desired, ?Model $current = null): array
     {
         $desired['name'] ??= $key;
         if (isset($desired['template']) && in_array($desired['template'], NEEDS_TO_CONNECT_TO_PREDEFINED_NETWORK) && ($desired['connect_to_docker_network'] ?? true) === true) {
@@ -537,6 +538,11 @@ class ServiceAdapter implements ResourceAdapter
             if ($domains !== []) {
                 $values['fqdn'] = implode(',', $domains);
                 $managedDomains[] = $application->name;
+            }
+            // Without a mapping in the file, the stored one stays. A null mapping lets the parser import the endpoint
+            // URLs from their variables, which would replace the domains of the file.
+            if (! array_key_exists('domain_endpoints', $entry)) {
+                $values['domain_endpoints'] = $application->domain_endpoints ?? ($domains === [] ? null : []);
             }
             $application->forceFill($values)->save();
         }

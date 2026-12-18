@@ -114,9 +114,12 @@ AWK;
      * Removes every line with the public key, also lines that cloud-init or a cloud provider added.
      * Returns false when another server record for the same host and user still uses the key.
      */
+    /**
+     * Removes the key with one SSH attempt and without a mux connection, because a user waits for it while the server is deleted.
+     */
     public static function remove(Server $server, PrivateKey $privateKey): bool
     {
-        return self::removePublicKey($server, $privateKey->publicKeyBody(), $privateKey->id);
+        return self::removePublicKey($server, $privateKey->publicKeyBody(), $privateKey->id, failFast: true);
     }
 
     /**
@@ -124,7 +127,7 @@ AWK;
      *
      * @param  string  $publicKeyBody  The key type and the base64 data, without a comment.
      */
-    public static function removePublicKey(Server $server, string $publicKeyBody, ?int $privateKeyId = null): bool
+    public static function removePublicKey(Server $server, string $publicKeyBody, ?int $privateKeyId = null, bool $failFast = false): bool
     {
         self::assertCanRunOn($server);
         if (self::isUsedOnSameHost($server, $publicKeyBody, $privateKeyId)) {
@@ -142,7 +145,7 @@ AWK;
             "grep -vF -- {$body} \"\$f\" > \"\$tmp\" || rc=\$?",
             'if [ "$rc" -gt 1 ]; then exit 1; fi',
             'mv -f "$tmp" "$f"',
-        ]);
+        ], $failFast);
 
         return true;
     }
@@ -150,6 +153,10 @@ AWK;
     /** The SHA256 fingerprint in the format of PrivateKey::$fingerprint, or null when the key cannot be read. */
     public static function fingerprint(string $publicKeyBody): ?string
     {
+        if (str_starts_with($publicKeyBody, 'ssh-mldsa44-ed25519 ')) {
+            return rtrim(base64_encode(hash('sha256', base64_decode(explode(' ', $publicKeyBody)[1]), true)), '=');
+        }
+
         try {
             return PublicKeyLoader::load($publicKeyBody)->getFingerprint('sha256');
         } catch (\Throwable) {
@@ -159,26 +166,42 @@ AWK;
 
     /**
      * All edits share a lock in the remote SSH home, also when server records use different aliases or keys.
-     * mkdir is atomic and available on supported hosts without requiring flock.
+     * The shell creates the lock file with noclobber (O_EXCL), which is atomic without flock. mkdir is not a
+     * lock: concurrent calls of the uutils mkdir (Ubuntu 26.04) for one path can all succeed.
      */
-    private static function runLocked(Server $server, array $commands): void
+    private static function runLocked(Server $server, array $commands, bool $failFast = false): void
     {
         instant_remote_process([
             'if [ ! -d "$HOME/.ssh" ]; then mkdir -p "$HOME/.ssh" && chmod 700 "$HOME/.ssh"; fi',
             'lock="$HOME/.ssh/.coolify-authorized-keys.lock"',
-            'attempt=0',
             // A lock older than 10 minutes is left from an edit that crashed. Edits take a few seconds.
-            'find "$lock" -maxdepth 0 -type d -mmin +10 -exec rmdir {} \\; 2>/dev/null || true',
-            'until mkdir "$lock" 2>/dev/null; do',
+            'stale() { [ -n "$(find "$1" -maxdepth 0 -mmin +10 2>/dev/null)" ]; }',
+            // Between the age check and the removal, another edit can clear the stale lock and take a new one.
+            // So clear it only while holding a second lock, and check its age again there. The second lock
+            // is held for milliseconds; clear it when a crash left it. Older versions used a lock directory.
+            'if stale "$lock.break"; then rm -f "$lock.break"; fi',
+            'if stale "$lock" && (set -C; : > "$lock.break") 2>/dev/null; then',
+            'if stale "$lock"; then rm -rf "$lock"; fi',
+            'rm -f "$lock.break"',
+            'fi',
+            'attempt=0',
+            'free=0',
+            'until err=$( (set -C; : > "$lock") 2>&1 ); do',
+            // Without a lock file, no edit holds the lock: it was released just now, or ~/.ssh is not writable.
+            'if [ ! -e "$lock" ]; then',
+            'free=$((free + 1))',
+            'if [ "$free" -ge 3 ]; then echo "Cannot create the lock file in ~/.ssh of the SSH user: $err" >&2; exit 1; fi',
+            'continue',
+            'fi',
             'attempt=$((attempt + 1))',
             'if [ "$attempt" -ge 30 ]; then echo "Another authorized_keys edit is running; try again later." >&2; exit 1; fi',
             'sleep 1',
             'done',
             'tmp=""',
-            "trap '[ -z \"\$tmp\" ] || rm -f \"\$tmp\" \"\$tmp.lines\"; rmdir \"\$lock\"' EXIT",
+            "trap '[ -z \"\$tmp\" ] || rm -f \"\$tmp\" \"\$tmp.lines\"; rm -f \"\$lock\"' EXIT",
             "trap 'exit 1' HUP INT TERM",
             ...$commands,
-        ], $server, no_sudo: true);
+        ], $server, no_sudo: true, disableMultiplexing: $failFast, maxAttempts: $failFast ? 1 : null);
     }
 
     private static function isUsedOnSameHost(Server $server, string $publicKeyBody, ?int $privateKeyId): bool

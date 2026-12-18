@@ -51,7 +51,7 @@ class RegenerateSslCertJob implements ShouldBeEncrypted, ShouldQueue
 
         $query->cursor()->each(function ($certificate) use ($regenerated) {
             try {
-                $caCert = $certificate->server->sharingSource()->sslCertificates()
+                $caCert = $certificate->server?->sharingSource()->sslCertificates()
                     ->where('is_ca_certificate', true)
                     ->first();
 
@@ -62,7 +62,7 @@ class RegenerateSslCertJob implements ShouldBeEncrypted, ShouldQueue
                 }
                 SslHelper::generateSslCertificate(
                     commonName: $certificate->common_name,
-                    subjectAlternativeNames: $certificate->subject_alternative_names,
+                    subjectAlternativeNames: $certificate->subject_alternative_names ?? [],
                     resourceType: $certificate->resource_type,
                     resourceId: $certificate->resource_id,
                     serverId: $certificate->server_id,
@@ -76,7 +76,7 @@ class RegenerateSslCertJob implements ShouldBeEncrypted, ShouldQueue
                 if ($resource) {
                     $regenerated->push($resource);
                 }
-            } catch (\Exception $e) {
+            } catch (\Throwable $e) {
                 Log::error('Failed to regenerate SSL certificate: '.$e->getMessage());
             }
         });

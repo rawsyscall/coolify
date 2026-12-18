@@ -3,9 +3,11 @@
 namespace App\Notifications;
 
 use App\Notifications\Dto\DiscordMessage;
+use App\Notifications\Dto\GotifyMessage;
 use App\Notifications\Dto\NtfyMessage;
 use App\Notifications\Dto\PushoverMessage;
 use App\Notifications\Dto\SlackMessage;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Notifications\Messages\MailMessage;
 
 /**
@@ -14,6 +16,9 @@ use Illuminate\Notifications\Messages\MailMessage;
  */
 class ScheduledJobRecovered extends CustomEmailNotification
 {
+    /** The record of the job (a resource or a server): the email goes only to the members who may see it. */
+    public ?Model $resource = null;
+
     /**
      * @param  string  $failureEvent  The notification setting of the failure, for example `backup_failure`.
      * @param  string  $webhookEvent  The `event` value of the webhook payload.
@@ -25,8 +30,15 @@ class ScheduledJobRecovered extends CustomEmailNotification
         public string $webhookEvent,
         public ?string $url = null,
         public array $webhookData = [],
+        ?Model $resource = null,
     ) {
         $this->onQueue('high');
+        $this->resource = $resource;
+    }
+
+    public function mailResource(object $notifiable): ?Model
+    {
+        return $this->resource;
     }
 
     public function via(object $notifiable): array
@@ -81,6 +93,16 @@ class ScheduledJobRecovered extends CustomEmailNotification
     public function toNtfy(): NtfyMessage
     {
         return new NtfyMessage(
+            title: $this->title,
+            level: 'success',
+            message: 'The last run succeeded after failed runs.',
+            buttons: $this->url ? [['text' => 'Open in Coolify', 'url' => $this->url]] : [],
+        );
+    }
+
+    public function toGotify(): GotifyMessage
+    {
+        return new GotifyMessage(
             title: $this->title,
             level: 'success',
             message: 'The last run succeeded after failed runs.',

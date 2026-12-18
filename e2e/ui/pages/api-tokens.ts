@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test';
-import { choose, modal } from './modal.js';
+import { choose, confirmInModal, modal } from './modal.js';
 
 export type TokenPermission = 'root' | 'read' | 'read:sensitive' | 'write' | 'delete' | 'deploy' | 'terminal';
 
@@ -22,9 +22,8 @@ const LABELS: Record<TokenPermission, string> = {
 };
 
 /**
- * A permission checkbox by its label.
- * TODO(T5): use { name: label, exact: true } when the helper button is no longer inside the checkbox label
- * (today the accessible name is "Root More information").
+ * A permission checkbox by its label. Older versions also put the name of the helper button in the name
+ * ("Root More information").
  */
 const checkbox = (page: Page, permission: TokenPermission) =>
     page.getByRole('checkbox', { name: new RegExp(`^${LABELS[permission]}( More information)?$`) });
@@ -106,4 +105,22 @@ export async function createApiToken(page: Page, token: NewToken): Promise<strin
     const secret = await value.inputValue();
     await issued.getByRole('button', { name: 'Done' }).click();
     return secret;
+}
+
+/** Security > API tokens, filtered to the tokens whose description contains `description`. */
+export async function findApiTokens(page: Page, description: string): Promise<void> {
+    await page.goto('/security/api-tokens');
+    await page.getByLabel('Search tokens', { exact: true }).fill(description);
+}
+
+/** Revokes the one token whose description is `description`. */
+export async function revokeApiToken(page: Page, description: string): Promise<void> {
+    await page.goto('/security/api-tokens');
+    await page.getByRole('button', { name: `Actions for ${description}`, exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Revoke' }).filter({ visible: true }).click();
+    await confirmInModal(page, 'Confirm API Token Revocation?', {
+        text: { label: 'Token description', value: description },
+        button: 'Revoke token',
+    });
+    await expect(page.getByText(description, { exact: true })).toBeHidden();
 }

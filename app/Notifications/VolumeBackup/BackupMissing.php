@@ -5,9 +5,11 @@ namespace App\Notifications\VolumeBackup;
 use App\Models\ScheduledVolumeBackup;
 use App\Notifications\CustomEmailNotification;
 use App\Notifications\Dto\DiscordMessage;
+use App\Notifications\Dto\GotifyMessage;
 use App\Notifications\Dto\NtfyMessage;
 use App\Notifications\Dto\PushoverMessage;
 use App\Notifications\Dto\SlackMessage;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Support\Carbon;
 
@@ -27,6 +29,11 @@ class BackupMissing extends CustomEmailNotification
         $this->target = $backup->targetType().' '.$backup->targetName();
 
         $this->url = $backup->resourceUrl();
+    }
+
+    public function mailResource(object $notifiable): ?Model
+    {
+        return $this->backup->targetResource();
     }
 
     public function via(object $notifiable): array
@@ -90,6 +97,16 @@ class BackupMissing extends CustomEmailNotification
     public function toNtfy(): NtfyMessage
     {
         return new NtfyMessage(
+            title: 'Scheduled storage backup missing',
+            level: 'error',
+            message: $this->summary(),
+            buttons: $this->url ? [['text' => 'Open resource in Coolify', 'url' => $this->url]] : [],
+        );
+    }
+
+    public function toGotify(): GotifyMessage
+    {
+        return new GotifyMessage(
             title: 'Scheduled storage backup missing',
             level: 'error',
             message: $this->summary(),

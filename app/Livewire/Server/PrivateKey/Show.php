@@ -39,7 +39,7 @@ class Show extends Component
 
     public function setPrivateKey($privateKeyId)
     {
-        $ownedPrivateKey = PrivateKey::where('team_id', $this->server->team_id)->find($privateKeyId);
+        $ownedPrivateKey = PrivateKey::where('team_id', $this->server->team_id)->find(filter_var($privateKeyId, FILTER_VALIDATE_INT, FILTER_NULL_ON_FAILURE));
         if (is_null($ownedPrivateKey)) {
             $this->dispatch('error', 'You are not allowed to use this private key.');
 
@@ -81,7 +81,7 @@ class Show extends Component
             $this->authorize('create', PrivateKey::class);
             $this->authorize('update', $this->server);
 
-            if (! in_array($type, ['ed25519', 'rsa'], true)) {
+            if (! in_array($type, PrivateKey::GENERATABLE_TYPES, true)) {
                 $this->dispatch('error', 'Invalid private key type.');
 
                 return;

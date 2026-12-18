@@ -473,7 +473,7 @@ test('an instance admin with restricted grants in the source team can choose a p
     $app = Application::factory()->create($this->resourceAttributes);
     $this->admin->teams()->updateExistingPivot($this->sourceTeam->id, [
         'role' => 'member',
-        'access' => json_encode([['scope' => 'project', 'uuid' => $this->sourceProject->uuid, 'levels' => ['view']]]),
+        'access' => json_encode([['scope' => 'project', 'uuid' => $this->sourceProject->uuid, 'levels' => ['read']]]),
     ]);
     $this->actingAs($this->admin->fresh());
     app(AccessResolver::class)->flush();

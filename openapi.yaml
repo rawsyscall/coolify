@@ -594,6 +594,10 @@ paths:
                 custom_docker_run_options:
                   type: string
                   description: 'Custom docker run options.'
+                custom_docker_build_options:
+                  type: string
+                  nullable: true
+                  description: 'Custom docker build options, for example --cache-from and --cache-to. Supports the {{COOLIFY_BRANCH}}, {{COOLIFY_RESOURCE_UUID}}, and {{SOURCE_COMMIT}} placeholders.'
                 post_deployment_command:
                   type: string
                   description: 'Post deployment command.'
@@ -751,7 +755,6 @@ paths:
                   description: 'Enable GPU support.'
                 gpu_driver:
                   type: string
-                  nullable: true
                   description: 'GPU driver name.'
                 gpu_count:
                   type: string
@@ -1074,6 +1077,10 @@ paths:
                 custom_docker_run_options:
                   type: string
                   description: 'Custom docker run options.'
+                custom_docker_build_options:
+                  type: string
+                  nullable: true
+                  description: 'Custom docker build options, for example --cache-from and --cache-to. Supports the {{COOLIFY_BRANCH}}, {{COOLIFY_RESOURCE_UUID}}, and {{SOURCE_COMMIT}} placeholders.'
                 post_deployment_command:
                   type: string
                   description: 'Post deployment command.'
@@ -1231,7 +1238,6 @@ paths:
                   description: 'Enable GPU support.'
                 gpu_driver:
                   type: string
-                  nullable: true
                   description: 'GPU driver name.'
                 gpu_count:
                   type: string
@@ -1556,6 +1562,10 @@ paths:
                 custom_docker_run_options:
                   type: string
                   description: 'Custom docker run options.'
+                custom_docker_build_options:
+                  type: string
+                  nullable: true
+                  description: 'Custom docker build options, for example --cache-from and --cache-to. Supports the {{COOLIFY_BRANCH}}, {{COOLIFY_RESOURCE_UUID}}, and {{SOURCE_COMMIT}} placeholders.'
                 post_deployment_command:
                   type: string
                   description: 'Post deployment command.'
@@ -1710,7 +1720,6 @@ paths:
                   description: 'Enable GPU support.'
                 gpu_driver:
                   type: string
-                  nullable: true
                   description: 'GPU driver name.'
                 gpu_count:
                   type: string
@@ -2033,6 +2042,10 @@ paths:
                 custom_docker_run_options:
                   type: string
                   description: 'Custom docker run options.'
+                custom_docker_build_options:
+                  type: string
+                  nullable: true
+                  description: 'Custom docker build options, for example --cache-from and --cache-to. Supports the {{COOLIFY_BRANCH}}, {{COOLIFY_RESOURCE_UUID}}, and {{SOURCE_COMMIT}} placeholders.'
                 post_deployment_command:
                   type: string
                   description: 'Post deployment command.'
@@ -2190,7 +2203,6 @@ paths:
                   description: 'Enable GPU support.'
                 gpu_driver:
                   type: string
-                  nullable: true
                   description: 'GPU driver name.'
                 gpu_count:
                   type: string
@@ -2470,6 +2482,10 @@ paths:
                 custom_docker_run_options:
                   type: string
                   description: 'Custom docker run options.'
+                custom_docker_build_options:
+                  type: string
+                  nullable: true
+                  description: 'Custom docker build options, for example --cache-from and --cache-to. Supports the {{COOLIFY_BRANCH}}, {{COOLIFY_RESOURCE_UUID}}, and {{SOURCE_COMMIT}} placeholders.'
                 post_deployment_command:
                   type: string
                   description: 'Post deployment command.'
@@ -2607,7 +2623,6 @@ paths:
                   description: 'Enable GPU support.'
                 gpu_driver:
                   type: string
-                  nullable: true
                   description: 'GPU driver name.'
                 gpu_count:
                   type: string
@@ -2873,6 +2888,10 @@ paths:
                 custom_docker_run_options:
                   type: string
                   description: 'Custom docker run options.'
+                custom_docker_build_options:
+                  type: string
+                  nullable: true
+                  description: 'Custom docker build options, for example --cache-from and --cache-to. Supports the {{COOLIFY_BRANCH}}, {{COOLIFY_RESOURCE_UUID}}, and {{SOURCE_COMMIT}} placeholders.'
                 post_deployment_command:
                   type: string
                   description: 'Post deployment command.'
@@ -3010,7 +3029,6 @@ paths:
                   description: 'Enable GPU support.'
                 gpu_driver:
                   type: string
-                  nullable: true
                   description: 'GPU driver name.'
                 gpu_count:
                   type: string
@@ -3489,6 +3507,10 @@ paths:
                 custom_docker_run_options:
                   type: string
                   description: 'Custom docker run options.'
+                custom_docker_build_options:
+                  type: string
+                  nullable: true
+                  description: 'Custom docker build options, for example --cache-from and --cache-to. Supports the {{COOLIFY_BRANCH}}, {{COOLIFY_RESOURCE_UUID}}, and {{SOURCE_COMMIT}} placeholders.'
                 post_deployment_command:
                   type: string
                   description: 'Post deployment command.'
@@ -3667,7 +3689,6 @@ paths:
                   description: 'Enable GPU support.'
                 gpu_driver:
                   type: string
-                  nullable: true
                   description: 'GPU driver name.'
                 gpu_count:
                   type: string
@@ -5430,11 +5451,21 @@ paths:
           required: true
           schema:
             type: string
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/DatabaseImportUpload'
       responses:
         '201':
           description: 'Upload completed'
         '422':
           $ref: '#/components/responses/422'
+        '429':
+          description: 'Too many uploads at the same time.'
+        '507':
+          description: 'The backup uploads of the team or of all teams use their storage limit, or the Coolify host has not enough free disk space.'
       security:
         -
           bearerAuth: []
@@ -8243,12 +8274,12 @@ paths:
         '401':
           $ref: '#/components/responses/401'
         '403':
-          description: "User doesn't have permission to cancel this deployment."
+          description: 'The token has no deploy permission, or the user has no access to the application. A deployment of another team returns 404.'
           content:
             application/json:
               schema:
                 properties:
-                  message: { type: string, example: 'You do not have permission to cancel this deployment.' }
+                  message: { type: string, example: 'Missing required permissions: deploy' }
                 type: object
         '404':
           $ref: '#/components/responses/404'
@@ -8266,13 +8297,13 @@ paths:
         -
           name: tag
           in: query
-          description: 'Tag name(s). Comma separated list is also accepted.'
+          description: 'Tag name(s). Comma separated list of at most 100 tags is also accepted.'
           schema:
             type: string
         -
           name: uuid
           in: query
-          description: 'Resource UUID(s). Comma separated list is also accepted.'
+          description: 'Resource UUID(s). Comma separated list of at most 100 UUIDs is also accepted.'
           schema:
             type: string
         -
@@ -8754,7 +8785,7 @@ paths:
       tags:
         - DNS
       summary: 'List DNS Zones'
-      description: 'List the DNS zones that the Cloudflare tokens of the team can access. Requires admin or owner.'
+      description: 'List the DNS zones that the DNS provider tokens of the team can access. Requires admin or owner.'
       operationId: list-dns-zones
       responses:
         '200':
@@ -8808,7 +8839,7 @@ paths:
       tags:
         - DNS
       summary: 'Create Application DNS Record'
-      description: 'Create a DNS record at Cloudflare that points a domain of the application to its server. An existing record with the same address is adopted.'
+      description: 'Create a DNS record at the DNS provider that points a domain of the application to its server. An existing record with the same address is adopted.'
       operationId: create-application-dns-record
       parameters:
         -
@@ -8834,7 +8865,7 @@ paths:
                   record: { $ref: '#/components/schemas/ManagedDnsRecord' }
                 type: object
         '400':
-          description: 'Cloudflare rejected the change.'
+          description: 'The DNS provider rejected the change.'
         '401':
           $ref: '#/components/responses/401'
         '403':
@@ -8889,7 +8920,7 @@ paths:
       tags:
         - DNS
       summary: 'Create Service DNS Record'
-      description: 'Create a DNS record at Cloudflare that points a domain of the service to its server. An existing record with the same address is adopted.'
+      description: 'Create a DNS record at the DNS provider that points a domain of the service to its server. An existing record with the same address is adopted.'
       operationId: create-service-dns-record
       parameters:
         -
@@ -8915,7 +8946,7 @@ paths:
                   record: { $ref: '#/components/schemas/ManagedDnsRecord' }
                 type: object
         '400':
-          description: 'Cloudflare rejected the change.'
+          description: 'The DNS provider rejected the change.'
         '401':
           $ref: '#/components/responses/401'
         '403':
@@ -8966,7 +8997,7 @@ paths:
                   record: { $ref: '#/components/schemas/ManagedDnsRecord' }
                 type: object
         '400':
-          description: 'Cloudflare rejected the change, or the record changed since the conflict.'
+          description: 'The DNS provider rejected the change, or the record changed since the conflict.'
         '401':
           $ref: '#/components/responses/401'
         '403':
@@ -9011,7 +9042,7 @@ paths:
                   record: { $ref: '#/components/schemas/ManagedDnsRecord' }
                 type: object
         '400':
-          description: 'Cloudflare rejected the change, or the record changed since the conflict.'
+          description: 'The DNS provider rejected the change, or the record changed since the conflict.'
         '401':
           $ref: '#/components/responses/401'
         '403':
@@ -9030,7 +9061,7 @@ paths:
       tags:
         - DNS
       summary: 'Release Application DNS Record'
-      description: 'Release the managed DNS record of a hostname that the application no longer uses. Coolify deletes the record at Cloudflare only when it created the record, the record did not change, and no other resource uses the hostname. Removing a domain through the API already queues this release; use this endpoint to retry it or to keep the record.'
+      description: 'Release the managed DNS record of a hostname that the application no longer uses. Coolify deletes the record at the DNS provider only when it created the record, the record did not change, and no other resource uses the hostname. Removing a domain through the API already queues this release; use this endpoint to retry it or to keep the record.'
       operationId: release-application-dns-record
       parameters:
         -
@@ -9050,7 +9081,7 @@ paths:
         -
           name: delete_record
           in: query
-          description: 'Delete the record at Cloudflare. Default: true.'
+          description: 'Delete the record at the DNS provider. Default: true.'
           required: false
           schema:
             type: boolean
@@ -9075,7 +9106,7 @@ paths:
         '423':
           description: 'Another DNS change for the hostname is in progress. Try again.'
         '502':
-          description: 'Cloudflare did not respond. Try again.'
+          description: 'The DNS provider did not respond. Try again.'
       security:
         -
           bearerAuth: []
@@ -9084,7 +9115,7 @@ paths:
       tags:
         - DNS
       summary: 'Release Service DNS Record'
-      description: 'Release the managed DNS record of a hostname that the service no longer uses. Coolify deletes the record at Cloudflare only when it created the record, the record did not change, and no other resource uses the hostname. Removing a domain through the API already queues this release; use this endpoint to retry it or to keep the record.'
+      description: 'Release the managed DNS record of a hostname that the service no longer uses. Coolify deletes the record at the DNS provider only when it created the record, the record did not change, and no other resource uses the hostname. Removing a domain through the API already queues this release; use this endpoint to retry it or to keep the record.'
       operationId: release-service-dns-record
       parameters:
         -
@@ -9104,7 +9135,7 @@ paths:
         -
           name: delete_record
           in: query
-          description: 'Delete the record at Cloudflare. Default: true.'
+          description: 'Delete the record at the DNS provider. Default: true.'
           required: false
           schema:
             type: boolean
@@ -9129,7 +9160,7 @@ paths:
         '423':
           description: 'Another DNS change for the hostname is in progress. Try again.'
         '502':
-          description: 'Cloudflare did not respond. Try again.'
+          description: 'The DNS provider did not respond. Try again.'
       security:
         -
           bearerAuth: []
@@ -10225,7 +10256,7 @@ paths:
       tags:
         - 'Integration Tokens'
       summary: 'List Integration Tokens'
-      description: 'List the integration tokens (Cloudflare, Doppler, Infisical, Vault) of the team. Requires admin or owner.'
+      description: 'List the integration tokens (DNS providers and secret managers) of the team. Requires admin or owner.'
       operationId: list-integration-tokens
       responses:
         '200':
@@ -10247,7 +10278,7 @@ paths:
       tags:
         - 'Integration Tokens'
       summary: 'Create Integration Token'
-      description: 'Create and validate a Cloudflare, Doppler, Infisical, or Vault integration token. A Cloudflare token also gets its DNS zones; it is not stored when the zones cannot be read. Requires admin or owner.'
+      description: 'Create and validate an integration token for a DNS provider or a secret manager. A DNS provider token also gets its DNS zones; it is not stored when the zones cannot be read. Requires admin or owner.'
       operationId: create-secret-manager-integration-token
       requestBody:
         required: true
@@ -10261,17 +10292,17 @@ paths:
               properties:
                 provider:
                   type: string
-                  enum: [cloudflare, doppler, infisical, vault]
+                  enum: [cloudflare, hetzner, digitalocean, doppler, infisical, vault]
                 name:
                   type: string
                 token:
                   type: string
                 capabilities:
-                  description: 'Cloudflare: dns, tunnel (tunnel needs dns). Default: dns. Secret managers: secrets.'
+                  description: 'Cloudflare: dns, tunnel (tunnel needs dns). Other DNS providers: dns. Default: dns. Secret managers: secrets.'
                   type: array
                   items: { type: string, enum: [dns, tunnel, secrets] }
                 automatic_dns:
-                  description: 'Cloudflare only. Create DNS records when a domain is added. Default: true.'
+                  description: 'DNS providers only. Create DNS records when a domain is added. Default: true.'
                   type: boolean
                 proxied_dns:
                   description: 'Cloudflare only. Create new records proxied (orange cloud). Default: false.'
@@ -10290,7 +10321,7 @@ paths:
                   uuid: { type: string }
                 type: object
         '400':
-          description: 'The provider rejected the token, or the Cloudflare zones could not be read.'
+          description: 'The provider rejected the token, or the DNS zones could not be read.'
         '401':
           $ref: '#/components/responses/401'
         '403':
@@ -10396,7 +10427,7 @@ paths:
                   type: array
                   items: { type: string, enum: [dns, tunnel, secrets] }
                 automatic_dns:
-                  description: 'Cloudflare only.'
+                  description: 'DNS providers only.'
                   type: boolean
                 proxied_dns:
                   description: 'Cloudflare only.'
@@ -10413,7 +10444,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/IntegrationToken'
         '400':
-          description: 'The provider rejected the token, or the Cloudflare zones could not be read.'
+          description: 'The provider rejected the token, or the DNS zones could not be read.'
         '401':
           $ref: '#/components/responses/401'
         '403':
@@ -10431,8 +10462,8 @@ paths:
     post:
       tags:
         - 'Integration Tokens'
-      summary: 'Sync Cloudflare Zones'
-      description: 'Read the DNS zones that a Cloudflare token can access again. Requires admin or owner.'
+      summary: 'Sync DNS Zones'
+      description: 'Read the DNS zones that a DNS provider token can access again. Requires admin or owner.'
       operationId: sync-integration-token-zones
       parameters:
         -
@@ -10452,7 +10483,7 @@ paths:
                   zones_count: { type: integer }
                 type: object
         '400':
-          description: 'Cloudflare did not return the zones.'
+          description: 'The DNS provider did not return the zones.'
         '401':
           $ref: '#/components/responses/401'
         '403':
@@ -10460,9 +10491,9 @@ paths:
         '404':
           $ref: '#/components/responses/404'
         '422':
-          description: 'The token is not a Cloudflare token.'
+          description: 'The token is not a DNS provider token.'
         '502':
-          description: 'Coolify could not connect to the Cloudflare API.'
+          description: 'Coolify could not connect to the DNS provider API.'
       security:
         -
           bearerAuth: []
@@ -10677,6 +10708,43 @@ paths:
       responses:
         '200':
           description: 'Updated Ntfy notification settings.'
+        '401':
+          $ref: '#/components/responses/401'
+        '400':
+          $ref: '#/components/responses/400'
+        '403':
+          description: Forbidden.
+        '422':
+          $ref: '#/components/responses/422'
+      security:
+        -
+          bearerAuth: []
+  /notifications/gotify:
+    get:
+      tags:
+        - Notifications
+      summary: 'Get Gotify notification settings'
+      description: 'Get the current team Gotify notification settings. Encrypted secrets are only returned when the token has `read:sensitive` (or `root`) and the user is a team admin/owner.'
+      operationId: get-current-team-gotify-notifications
+      responses:
+        '200':
+          description: 'Gotify notification settings.'
+        '401':
+          $ref: '#/components/responses/401'
+        '400':
+          $ref: '#/components/responses/400'
+      security:
+        -
+          bearerAuth: []
+    patch:
+      tags:
+        - Notifications
+      summary: 'Update Gotify notification settings'
+      description: 'Update the current team Gotify notification settings.'
+      operationId: update-current-team-gotify-notifications
+      responses:
+        '200':
+          description: 'Updated Gotify notification settings.'
         '401':
           $ref: '#/components/responses/401'
         '400':
@@ -14263,7 +14331,7 @@ paths:
       tags:
         - Servers
       summary: 'Update server proxy'
-      description: 'Update proxy redirect settings, exact labels generation, the Traefik certificate resolver, and optionally the proxy type for a team-owned server. Changing proxy_type needs a token with the `write` and `deploy` permissions.'
+      description: 'Update proxy redirect settings, exact labels generation, the Traefik certificate resolver, and optionally the proxy type for a team-owned server. Changing proxy_type, redirect_enabled, redirect_url, proxy_error_page, or traefik_certificate_resolver needs a token with the `write` and `deploy` permissions.'
       operationId: update-server-proxy
       parameters:
         -
@@ -14323,7 +14391,7 @@ paths:
         '400':
           $ref: '#/components/responses/400'
         '403':
-          description: 'The token needs the deploy permission to change the proxy type.'
+          description: 'The token needs the deploy permission to change the proxy type or a setting that Coolify applies on the server.'
         '404':
           $ref: '#/components/responses/404'
         '422':
@@ -15732,11 +15800,21 @@ paths:
           required: true
           schema:
             type: string
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/DatabaseImportUpload'
       responses:
         '201':
           description: 'Upload completed'
         '422':
           $ref: '#/components/responses/422'
+        '429':
+          description: 'Too many uploads at the same time.'
+        '507':
+          description: 'The backup uploads of the team or of all teams use their storage limit, or the Coolify host has not enough free disk space.'
       security:
         -
           bearerAuth: []
@@ -16459,7 +16537,7 @@ paths:
                   description: 'Connect the service to the predefined docker network.'
                 docker_compose_raw:
                   type: string
-                  description: 'The base64 encoded Docker Compose content.'
+                  description: 'The base64 encoded Docker Compose content. New or changed inline content of a file mount (`content`) needs a token with the deploy permission.'
                 urls:
                   type: array
                   description: 'Array of URLs to be applied to containers of a service.'
@@ -18515,6 +18593,76 @@ paths:
       security:
         -
           bearerAuth: []
+  /teams/current/members:
+    get:
+      tags:
+        - Teams
+      summary: 'Authenticated Team Members'
+      description: 'Deprecated alias of GET /team/members. Get members of the team bound to the API token.'
+      operationId: get-current-team-members-deprecated
+      responses:
+        '200':
+          description: 'Members of the team bound to the API token.'
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/User'
+        '401':
+          $ref: '#/components/responses/401'
+        '400':
+          $ref: '#/components/responses/400'
+      deprecated: true
+      security:
+        -
+          bearerAuth: []
+  /auth/oidc/token:
+    post:
+      tags:
+        - Authentication
+      summary: 'Exchange OIDC token'
+      description: 'Exchange an OIDC ID token of a CI provider (for example GitHub Actions or GitLab CI) for a short-lived API token of a matching trusted publisher. No API token is needed.'
+      operationId: exchange-oidc-token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              required:
+                - token
+              properties:
+                token:
+                  description: 'The OIDC ID token (JWT) of the CI job.'
+                  type: string
+                  maxLength: 16384
+              type: object
+      responses:
+        '200':
+          description: 'A short-lived API token.'
+          content:
+            application/json:
+              schema:
+                properties:
+                  access_token: { type: string }
+                  token_type: { type: string, example: Bearer }
+                  expires_in: { type: integer, example: 900 }
+                type: object
+        '401':
+          description: 'No trusted publisher accepts the token.'
+          content:
+            application/json:
+              schema:
+                properties:
+                  message: { type: string, example: 'No trusted publisher matches this token.' }
+                type: object
+        '403':
+          description: 'The API is disabled or the IP address is not allowed.'
+        '422':
+          $ref: '#/components/responses/422'
+        '429':
+          description: 'Too many requests.'
+      security: []
   '/applications/{uuid}/storages/{storage_uuid}/backups':
     get:
       tags:
@@ -18881,6 +19029,171 @@ paths:
       security:
         -
           bearerAuth: []
+  '/applications/{uuid}/storages/{storage_uuid}/backups/executions':
+    get:
+      tags:
+        - Applications
+      summary: 'List application storage backup executions'
+      description: 'List the runs of the backup schedule of a application storage, newest first. message is returned only for tokens with the read:sensitive or root permission.'
+      operationId: list-application-storage-backup-executions
+      parameters:
+        -
+          name: uuid
+          in: path
+          required: true
+          schema:
+            type: string
+        -
+          name: storage_uuid
+          in: path
+          required: true
+          schema:
+            type: string
+        -
+          name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 1
+            minimum: 1
+        -
+          name: per_page
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 50
+            maximum: 100
+            minimum: 1
+      responses:
+        '200':
+          description: 'Storage backup executions.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VolumeBackupExecutionList'
+        '401':
+          $ref: '#/components/responses/401'
+        '403':
+          description: Forbidden.
+        '404':
+          $ref: '#/components/responses/404'
+        '422':
+          description: 'Invalid page or per_page.'
+      security:
+        -
+          bearerAuth: []
+  '/databases/{uuid}/storages/{storage_uuid}/backups/executions':
+    get:
+      tags:
+        - Databases
+      summary: 'List database storage backup executions'
+      description: 'List the runs of the backup schedule of a database storage, newest first. message is returned only for tokens with the read:sensitive or root permission.'
+      operationId: list-database-storage-backup-executions
+      parameters:
+        -
+          name: uuid
+          in: path
+          required: true
+          schema:
+            type: string
+        -
+          name: storage_uuid
+          in: path
+          required: true
+          schema:
+            type: string
+        -
+          name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 1
+            minimum: 1
+        -
+          name: per_page
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 50
+            maximum: 100
+            minimum: 1
+      responses:
+        '200':
+          description: 'Storage backup executions.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VolumeBackupExecutionList'
+        '401':
+          $ref: '#/components/responses/401'
+        '403':
+          description: Forbidden.
+        '404':
+          $ref: '#/components/responses/404'
+        '422':
+          description: 'Invalid page or per_page.'
+      security:
+        -
+          bearerAuth: []
+  '/services/{uuid}/storages/{storage_uuid}/backups/executions':
+    get:
+      tags:
+        - Services
+      summary: 'List service storage backup executions'
+      description: 'List the runs of the backup schedule of a service storage, newest first. message is returned only for tokens with the read:sensitive or root permission.'
+      operationId: list-service-storage-backup-executions
+      parameters:
+        -
+          name: uuid
+          in: path
+          required: true
+          schema:
+            type: string
+        -
+          name: storage_uuid
+          in: path
+          required: true
+          schema:
+            type: string
+        -
+          name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 1
+            minimum: 1
+        -
+          name: per_page
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 50
+            maximum: 100
+            minimum: 1
+      responses:
+        '200':
+          description: 'Storage backup executions.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VolumeBackupExecutionList'
+        '401':
+          $ref: '#/components/responses/401'
+        '403':
+          description: Forbidden.
+        '404':
+          $ref: '#/components/responses/404'
+        '422':
+          description: 'Invalid page or per_page.'
+      security:
+        -
+          bearerAuth: []
   '/applications/{uuid}/storages/{storage_uuid}/backups/run':
     post:
       tags:
@@ -18903,7 +19216,15 @@ paths:
             type: string
       responses:
         '200':
-          description: 'Storage backup queued.'
+          description: 'Storage backup queued. execution_uuid is the UUID of the execution that the run records when it starts. A run is skipped, and no execution gets this UUID, while another run of the same schedule is in progress.'
+          content:
+            application/json:
+              schema:
+                properties:
+                  message: { type: string }
+                  uuid: { description: 'Backup schedule UUID.', type: string }
+                  execution_uuid: { type: string }
+                type: object
         '401':
           $ref: '#/components/responses/401'
         '403':
@@ -18935,7 +19256,15 @@ paths:
             type: string
       responses:
         '200':
-          description: 'Storage backup queued.'
+          description: 'Storage backup queued. execution_uuid is the UUID of the execution that the run records when it starts. A run is skipped, and no execution gets this UUID, while another run of the same schedule is in progress.'
+          content:
+            application/json:
+              schema:
+                properties:
+                  message: { type: string }
+                  uuid: { description: 'Backup schedule UUID.', type: string }
+                  execution_uuid: { type: string }
+                type: object
         '401':
           $ref: '#/components/responses/401'
         '403':
@@ -18967,7 +19296,15 @@ paths:
             type: string
       responses:
         '200':
-          description: 'Storage backup queued.'
+          description: 'Storage backup queued. execution_uuid is the UUID of the execution that the run records when it starts. A run is skipped, and no execution gets this UUID, while another run of the same schedule is in progress.'
+          content:
+            application/json:
+              schema:
+                properties:
+                  message: { type: string }
+                  uuid: { description: 'Backup schedule UUID.', type: string }
+                  execution_uuid: { type: string }
+                type: object
         '401':
           $ref: '#/components/responses/401'
         '403':
@@ -19391,6 +19728,39 @@ components:
             - string
             - 'null'
           format: date-time
+      type: object
+    DatabaseImportUpload:
+      description: 'One chunk of a backup file. Send every chunk with the same upload_id. The response is 200 until the last chunk, then 201.'
+      required:
+        - upload_id
+        - file
+      properties:
+        upload_id:
+          type: string
+          format: uuid
+        file:
+          description: 'The chunk. The file name must have a supported backup extension.'
+          type: string
+          format: binary
+        dzuuid:
+          description: 'Ignored. The API uses upload_id as the chunk upload ID.'
+          type: string
+          format: uuid
+        dzchunkindex:
+          description: 'Zero-based index of the chunk.'
+          type: integer
+        dztotalchunkcount:
+          description: 'Number of chunks.'
+          type: integer
+        dzchunksize:
+          description: 'Chunk size in bytes.'
+          type: integer
+        dzchunkbyteoffset:
+          description: 'Byte offset of the chunk in the file.'
+          type: integer
+        dztotalfilesize:
+          description: 'Total file size in bytes. Required when dztotalchunkcount is more than 1. Uploads above 10 GiB are refused.'
+          type: integer
       type: object
     Database:
       description: 'Standalone database. The fields that start with an engine name (for example postgres_ or redis_) are only returned for that engine. Passwords, connection URLs and init_scripts are only returned for tokens with the read:sensitive or root ability.'
@@ -20034,7 +20404,7 @@ components:
           description: 'A saved domain of the resource.'
           type: string
         integration_token_uuid:
-          description: 'Cloudflare token to use. Required when several tokens manage the zone of the hostname.'
+          description: 'DNS provider token to use. Required when several tokens manage the zone of the hostname.'
           type: string
         address:
           description: 'A public address of the server. Default: default_address of the DNS status.'
@@ -20050,7 +20420,7 @@ components:
           description: 'A saved domain of the resource.'
           type: string
         integration_token_uuid:
-          description: 'Cloudflare token to use. Required when several tokens manage the zone of the hostname.'
+          description: 'DNS provider token to use. Required when several tokens manage the zone of the hostname.'
           type: string
         record_id:
           description: 'conflict.record_id from the 409 response of the create request.'
@@ -20087,6 +20457,8 @@ components:
           type: string
           enum:
             - cloudflare
+            - hetzner
+            - digitalocean
             - doppler
             - infisical
             - vault
@@ -20099,16 +20471,16 @@ components:
               - tunnel
               - secrets
         automatic_dns:
-          description: 'Cloudflare only. Create DNS records when a domain is added.'
+          description: 'DNS providers only. Create DNS records when a domain is added.'
           type: boolean
         proxied_dns:
           description: 'Cloudflare only. Create new records proxied (orange cloud).'
           type: boolean
         dns_zones_count:
-          description: 'Cloudflare only.'
+          description: 'DNS providers only.'
           type: integer
         zones_synced_at:
-          description: 'Cloudflare only.'
+          description: 'DNS providers only.'
           type:
             - string
             - 'null'
@@ -20524,6 +20896,82 @@ components:
         missing_backup_notification_days:
           type: integer
       type: object
+    VolumeBackupExecutionList:
+      required:
+        - uuid
+        - storage_uuid
+        - message_included
+        - executions
+        - page
+        - per_page
+        - total
+      properties:
+        uuid:
+          description: 'Backup schedule UUID.'
+          type: string
+        storage_uuid:
+          type: string
+        message_included:
+          type: boolean
+        executions:
+          type: array
+          items:
+            required:
+              - uuid
+              - status
+              - size
+              - filename
+              - s3_uploaded
+              - local_storage_deleted
+              - s3_storage_deleted
+              - created_at
+              - finished_at
+            properties:
+              uuid:
+                type: string
+              status:
+                type: string
+                enum:
+                  - running
+                  - success
+                  - failed
+              size:
+                type:
+                  - integer
+                  - 'null'
+              filename:
+                type:
+                  - string
+                  - 'null'
+              s3_uploaded:
+                type:
+                  - boolean
+                  - 'null'
+              local_storage_deleted:
+                type: boolean
+              s3_storage_deleted:
+                type: boolean
+              created_at:
+                type: string
+                format: date-time
+              finished_at:
+                type:
+                  - string
+                  - 'null'
+                format: date-time
+              message:
+                description: 'Only with read:sensitive or root.'
+                type:
+                  - string
+                  - 'null'
+            type: object
+        page:
+          type: integer
+        per_page:
+          type: integer
+        total:
+          type: integer
+      type: object
     Application:
       description: 'Application model'
       properties:
@@ -20811,6 +21259,10 @@ components:
           type: string
           nullable: true
           description: 'Custom docker run options.'
+        custom_docker_build_options:
+          type: string
+          nullable: true
+          description: 'Custom docker build options, for example --cache-from and --cache-to. Supports the {{COOLIFY_BRANCH}}, {{COOLIFY_RESOURCE_UUID}}, and {{SOURCE_COMMIT}} placeholders.'
         post_deployment_command:
           type: string
           nullable: true
@@ -20991,7 +21443,6 @@ components:
           type: boolean
         gpu_driver:
           type: string
-          nullable: true
         gpu_count:
           type: string
           nullable: true
@@ -21167,11 +21618,12 @@ components:
             - ecdsa
             - rsa
             - dsa
+            - mldsa44-ed25519
           description: 'The type of the key. Null when the key cannot be loaded.'
         key_bits:
           type: integer
           nullable: true
-          description: 'The size of the key in bits. Null when the key cannot be loaded.'
+          description: 'The size of the key in bits. Null when the key cannot be loaded, and for mldsa44-ed25519 keys.'
         is_weak:
           type: boolean
           description: 'True for RSA keys with fewer than 3072 bits and for DSA keys. Rotate these keys.'
@@ -21755,6 +22207,7 @@ components:
           description: 'The user email.'
         email_verified_at:
           type: string
+          nullable: true
           description: 'The date when the user email was verified.'
         created_at:
           type: string
@@ -21764,10 +22217,11 @@ components:
           description: 'The date when the user was updated.'
         two_factor_confirmed_at:
           type: string
-          description: 'The date when the user two factor was confirmed.'
+          nullable: true
+          description: 'The date when the user two factor was confirmed. Only returned to team admins and owners.'
         force_password_reset:
           type: boolean
-          description: 'The flag to force the user to reset the password.'
+          description: 'The flag to force the user to reset the password. Only returned to team admins and owners.'
         marketing_emails:
           type: boolean
           description: 'The flag to receive marketing emails.'
@@ -22073,6 +22527,9 @@ tags:
   -
     name: Teams
     description: Teams
+  -
+    name: Authentication
+    description: Authentication
   -
     name: Vulnerabilities
     description: Vulnerabilities

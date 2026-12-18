@@ -281,6 +281,7 @@
     x-data="{
         proxyConfigurationPending: @js($server->hasPendingProxyConfiguration()),
         traefikOutdated: @js($server->hasCurrentTraefikOutdatedInfo()),
+        proxyCertificatesNeedReset: @js($server->proxyRequestsP384Certificates() === false),
         proxyNotRunning: @js($proxyNotRunning),
         sentinelOutOfSync: @js($server->isSentinelEnabled() && $sentinelStatus === 'out_of_sync'),
         sentinelExpiryTimer: null,
@@ -295,6 +296,7 @@
     @proxy-configuration-state-changed.window="
         proxyConfigurationPending = $event.detail.pending;
         traefikOutdated = $event.detail.traefikOutdated;
+        proxyCertificatesNeedReset = $event.detail.proxyCertificatesNeedReset;
         proxyNotRunning = $event.detail.proxyNotRunning;
     "
     @sentinel-status-changed.window="
@@ -307,6 +309,7 @@
     x-data="{
         proxyConfigurationPending: @js($server->hasPendingProxyConfiguration()),
         traefikOutdated: @js($server->hasCurrentTraefikOutdatedInfo()),
+        proxyCertificatesNeedReset: @js($server->proxyRequestsP384Certificates() === false),
         proxyNotRunning: @js($proxyNotRunning),
         sentinelOutOfSync: @js($server->isSentinelEnabled() && $sentinelStatus === 'out_of_sync'),
         sentinelExpiryTimer: null,
@@ -321,6 +324,7 @@
     @proxy-configuration-state-changed.window="
         proxyConfigurationPending = $event.detail.pending;
         traefikOutdated = $event.detail.traefikOutdated;
+        proxyCertificatesNeedReset = $event.detail.proxyCertificatesNeedReset;
         proxyNotRunning = $event.detail.proxyNotRunning;
     "
     @sentinel-status-changed.window="
@@ -357,7 +361,7 @@
                         <span class="menu-item-label">{{ $menuItem['label'] }}</span>
                         @if ($menuItem['tracks_proxy_configuration'] ?? false)
                             <x-attention-mark label="Proxy needs attention" x-cloak
-                                x-show="proxyConfigurationPending || traefikOutdated || proxyNotRunning" />
+                                x-show="proxyConfigurationPending || traefikOutdated || proxyNotRunning || proxyCertificatesNeedReset" />
                         @elseif ($menuItem['tracks_sentinel_status'] ?? false)
                             <x-attention-mark label="Sentinel is out of sync" x-cloak x-show="sentinelOutOfSync" />
                         @elseif ($menuItem['warning'] ?? false)

@@ -8,6 +8,7 @@ use App\Actions\Proxy\StopProxy;
 use App\Enums\ProxyTypes;
 use App\Enums\ServerSharePermission;
 use App\Jobs\RestartProxyJob;
+use App\Livewire\Concerns\WorksOnSharedHost;
 use App\Models\Server;
 use App\Services\ProxyDashboardCacheService;
 use App\Traits\ListensToTeamChannel;
@@ -19,6 +20,9 @@ class Navbar extends Component
 {
     use AuthorizesRequests;
     use ListensToTeamChannel;
+    use WorksOnSharedHost;
+
+    private const HOST_PERMISSION = ServerSharePermission::Proxy;
 
     public Server $server;
 
@@ -269,6 +273,7 @@ class Navbar extends Component
             'proxy-configuration-state-changed',
             pending: $this->server->hasPendingProxyConfiguration(),
             traefikOutdated: $this->server->hasCurrentTraefikOutdatedInfo(),
+            proxyCertificatesNeedReset: $this->server->proxyRequestsP384Certificates() === false,
             proxyNotRunning: $this->server->proxySet() && ($this->server->proxy->status ?? 'unknown') !== 'running',
         );
     }

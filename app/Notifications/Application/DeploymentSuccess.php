@@ -7,10 +7,12 @@ use App\Models\ApplicationDeploymentQueue;
 use App\Models\ApplicationPreview;
 use App\Notifications\CustomEmailNotification;
 use App\Notifications\Dto\DiscordMessage;
+use App\Notifications\Dto\GotifyMessage;
 use App\Notifications\Dto\NtfyMessage;
 use App\Notifications\Dto\PushoverMessage;
 use App\Notifications\Dto\SlackMessage;
 use App\Traits\IncludesDeploymentCommitDetails;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Notifications\Messages\MailMessage;
 
 class DeploymentSuccess extends CustomEmailNotification
@@ -48,6 +50,11 @@ class DeploymentSuccess extends CustomEmailNotification
         $this->fqdn = $application->publicUrls()[0] ?? null;
         $this->deployment_url = base_url()."/project/{$this->project_uuid}/environment/{$this->environment_uuid}/application/{$this->application->uuid}/deployment/{$this->deployment_uuid}";
         $this->resolveDeploymentCommitDetails($application, $deployment, $preview);
+    }
+
+    public function mailResource(object $notifiable): ?Model
+    {
+        return $this->application;
     }
 
     public function via(object $notifiable): array
@@ -210,6 +217,42 @@ class DeploymentSuccess extends CustomEmailNotification
         ];
 
         return new NtfyMessage(
+            title: $title,
+            message: $message,
+            buttons: [
+                ...$buttons,
+            ],
+            level: 'success',
+        );
+    }
+
+    public function toGotify(): GotifyMessage
+    {
+        if ($this->preview) {
+            $title = "Pull request #{$this->preview->pull_request_id} successfully deployed";
+            $message = 'New PR'.$this->preview->pull_request_id.' version successfully deployed of '.$this->application_name;
+            if ($this->preview->fqdn) {
+                $buttons[] = [
+                    'text' => 'Open Application',
+                    'url' => $this->preview->fqdn,
+                ];
+            }
+        } else {
+            $title = 'New version successfully deployed';
+            $message = 'New version successfully deployed of '.$this->application_name;
+            if ($this->fqdn) {
+                $buttons[] = [
+                    'text' => 'Open Application',
+                    'url' => $this->fqdn,
+                ];
+            }
+        }
+        $buttons[] = [
+            'text' => 'Deployment logs',
+            'url' => $this->deployment_url,
+        ];
+
+        return new GotifyMessage(
             title: $title,
             message: $message,
             buttons: [

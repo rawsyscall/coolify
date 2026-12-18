@@ -4,6 +4,7 @@ namespace App\Livewire\Project\Shared\EnvironmentVariable;
 
 use App\Models\Application;
 use App\Models\EnvironmentVariable;
+use App\Models\Service;
 use App\Services\ProjectConfig\ManagedResources;
 use App\Support\ValidationPatterns;
 use App\Traits\AuditsApplicationSettings;
@@ -75,6 +76,9 @@ class All extends Component
     private ?Collection $composeEnvironmentAssignments = null;
 
     private ?bool $canViewComposeContent = null;
+
+    /** @var list<string>|null */
+    private ?array $serviceEndpointVariableKeys = null;
 
     protected $listeners = [
         'saveKey' => 'submit',
@@ -277,7 +281,7 @@ class All extends Component
         if ($this->is_env_sorting_enabled) {
             $query->orderBy('key');
         } else {
-            $query->orderBy('order');
+            $query->orderBy('order')->orderBy('id');
         }
 
         if (! $withValue) {
@@ -534,6 +538,21 @@ class All extends Component
         $this->clearEnvironmentVariableCaches();
     }
 
+    /**
+     * The raw compose, or else the generated compose with its locked values redacted, because it holds resolved values.
+     */
+    private function composeSource(): ?string
+    {
+        if (filled($this->resource->docker_compose_raw)) {
+            return $this->resource->docker_compose_raw;
+        }
+        if (! $this->resource instanceof Application && ! $this->resource instanceof Service) {
+            return null;
+        }
+
+        return redactLockedValuesInGeneratedCompose($this->resource->docker_compose, $this->resource);
+    }
+
     public function bulkUpdateAvailability(string $field, bool $value, array $ids): void
     {
         try {
@@ -624,7 +643,7 @@ class All extends Component
 
     public function getServiceFilterOptionsProperty(): array
     {
-        $compose = $this->resource->docker_compose_raw ?? $this->resource->docker_compose;
+        $compose = $this->composeSource();
         if (blank($compose)) {
             return [];
         }
@@ -715,6 +734,11 @@ class All extends Component
         $hardcodedKeys = $this->hardcodedEnvironmentVariableKeys();
         if ($hardcodedKeys !== []) {
             $query->whereNotIn('key', $hardcodedKeys);
+        }
+
+        $endpointKeys = $this->serviceEndpointVariableKeys();
+        if ($endpointKeys !== []) {
+            $query->whereNotIn('key', $endpointKeys);
         }
 
         if ($this->serviceFilters !== []) {
@@ -935,7 +959,7 @@ class All extends Component
             return collect([]);
         }
 
-        $dockerComposeRaw = $this->resource->docker_compose_raw ?? $this->resource->docker_compose;
+        $dockerComposeRaw = $this->composeSource();
 
         if (blank($dockerComposeRaw)) {
             return collect([]);
@@ -954,7 +978,8 @@ class All extends Component
         $hardcodedVars = $hardcodedVars->filter(function ($var) {
             $key = $var['key'];
 
-            return ! str($key)->startsWith(['SERVICE_FQDN_', 'SERVICE_URL_', 'SERVICE_NAME_']);
+            return ! str($key)->startsWith(['SERVICE_FQDN_', 'SERVICE_URL_', 'SERVICE_NAME_'])
+                && ! in_array($key, $this->serviceEndpointVariableKeys(), true);
         });
 
         if ($this->searchTerm() !== '') {
@@ -991,7 +1016,7 @@ class All extends Component
             return [];
         }
 
-        $dockerComposeRaw = $this->resource->docker_compose_raw ?? $this->resource->docker_compose;
+        $dockerComposeRaw = $this->composeSource();
 
         if (blank($dockerComposeRaw)) {
             return [];
@@ -1006,10 +1031,25 @@ class All extends Component
         return $assignments
             ->reject(fn (array $variable): bool => $editableKeys->contains($variable['key']))
             ->pluck('key')
-            ->reject(fn (string $key): bool => str($key)->startsWith(['SERVICE_FQDN_', 'SERVICE_URL_', 'SERVICE_NAME_']))
+            ->reject(fn (string $key): bool => str($key)->startsWith(['SERVICE_FQDN_', 'SERVICE_URL_', 'SERVICE_NAME_'])
+                || in_array($key, $this->serviceEndpointVariableKeys(), true))
             ->unique()
             ->values()
             ->all();
+    }
+
+    /**
+     * Endpoint URLs are edited on the Domains page, which overwrites these variables.
+     *
+     * @return list<string>
+     */
+    private function serviceEndpointVariableKeys(): array
+    {
+        if (! $this->resource instanceof Service) {
+            return [];
+        }
+
+        return $this->serviceEndpointVariableKeys ??= $this->resource->endpointVariableKeys();
     }
 
     private function isSelfReferencingComposeVariable(array $variable): bool
@@ -1027,7 +1067,7 @@ class All extends Component
     private function composeInfoFor(string $key): ?array
     {
         $composeInfo = dockerComposeEnvironmentVariableInfo(
-            $this->resource->docker_compose_raw ?? $this->resource->docker_compose,
+            $this->composeSource(),
             $key
         );
 
@@ -1052,7 +1092,7 @@ class All extends Component
             return $this->composeEnvironmentAssignments;
         }
 
-        $dockerCompose = $this->resource->docker_compose_raw ?? $this->resource->docker_compose;
+        $dockerCompose = $this->composeSource();
 
         return $this->composeEnvironmentAssignments = blank($dockerCompose)
             ? collect()
@@ -1117,7 +1157,7 @@ class All extends Component
         $withContainers = composeServiceNamesForEnvironmentScope($this->resource) !== [];
 
         return $variables
-            ->reject(fn ($item): bool => $this->isProtectedEnvironmentVariable($item->key))
+            ->reject(fn ($item): bool => $this->isProtectedEnvironmentVariable($item->key) || in_array($item->key, $this->serviceEndpointVariableKeys(), true))
             ->map(fn ($item) => $this->composeDefaultHint($item).formatEnvVariableForDevView($item, $canViewValues, $withContainers))
             ->join("\n");
     }
@@ -1338,6 +1378,7 @@ class All extends Component
         // replacement even when they are omitted from the pasted environment file.
         $variablesToDelete = $variablesToDelete->reject(
             fn (EnvironmentVariable $environmentVariable): bool => $this->isProtectedEnvironmentVariable($environmentVariable->key)
+                || in_array($environmentVariable->key, $this->serviceEndpointVariableKeys(), true)
         );
 
         // If there are no variables to delete, return 0
@@ -1358,8 +1399,9 @@ class All extends Component
             }
         }
 
-        // If we get here, no variables are used in Docker Compose, so we can delete them
-        $this->resource->$method()->whereKey($variablesToDelete->modelKeys())->delete();
+        // If we get here, no variables are used in Docker Compose, so we can delete them.
+        // Delete each model, so the audit log records each deletion.
+        $variablesToDelete->each->delete();
 
         return $variablesToDelete->count();
     }

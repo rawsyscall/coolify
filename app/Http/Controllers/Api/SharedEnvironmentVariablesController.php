@@ -208,7 +208,8 @@ class SharedEnvironmentVariablesController extends Controller
         }
 
         try {
-            $env = SharedEnvironmentVariable::create([
+            // In an open transaction, a savepoint keeps a failed insert from stopping the rest of a PostgreSQL transaction.
+            $env = SharedEnvironmentVariable::query()->withSavepointIfNeeded(fn () => SharedEnvironmentVariable::create([
                 'key' => $request->key,
                 'value' => $request->value,
                 'is_literal' => $request->boolean('is_literal'),
@@ -220,7 +221,7 @@ class SharedEnvironmentVariablesController extends Controller
                 'project_id' => $attributes['project_id'] ?? null,
                 'environment_id' => $attributes['environment_id'] ?? null,
                 'server_id' => $attributes['server_id'] ?? null,
-            ]);
+            ]));
         } catch (UniqueConstraintViolationException) {
             // Another request added the key after the check above.
             return environmentVariableExistsResponse();
@@ -336,9 +337,10 @@ class SharedEnvironmentVariablesController extends Controller
 
     private function resolveEnvironment(Project $project, string $environmentNameOrUuid): Environment|JsonResponse
     {
-        $environment = $project->environments()->whereName($environmentNameOrUuid)->first();
+        // UUID first: a user can name an environment after the UUID of another one.
+        $environment = $project->environments()->whereUuid($environmentNameOrUuid)->first();
         if (! $environment) {
-            $environment = $project->environments()->whereUuid($environmentNameOrUuid)->first();
+            $environment = $project->environments()->whereName($environmentNameOrUuid)->first();
         }
         if (! $environment) {
             return response()->json(['message' => 'Environment not found.'], 404);

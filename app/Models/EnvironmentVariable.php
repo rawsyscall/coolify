@@ -7,6 +7,7 @@ use App\Models\EnvironmentVariable as ModelsEnvironmentVariable;
 use App\Services\ProjectConfig\ManagedResources;
 use App\Support\RemoteSecretReferences;
 use App\Support\RemoteSecretValueFormatter;
+use App\Support\ServiceEndpoints;
 use App\Support\ValidationPatterns;
 use App\Traits\Auditable;
 use Closure;
@@ -61,6 +62,9 @@ class EnvironmentVariable extends BaseModel
     public const DEV_VIEW_FLAG_DEFAULTS = ['literal' => false, 'buildtime' => true, 'runtime' => true];
 
     public const BUILDPACK_CONTROL_VARIABLE_PREFIXES = ['NIXPACKS_', 'RAILPACK_'];
+
+    /** Nodes of a decoded Compose file that composeReferenceText() visits at most. */
+    public const COMPOSE_REFERENCE_NODE_LIMIT = 100_000;
 
     /**
      * Buildpack control variables that the built image reads when the container starts,
@@ -119,6 +123,9 @@ class EnvironmentVariable extends BaseModel
     ];
 
     protected $casts = [
+        'is_required' => 'boolean',
+        'is_shared' => 'boolean',
+        'is_shown_once' => 'boolean',
         'key' => 'string',
         'value' => 'encrypted',
         'preserve_compose_null' => 'boolean',
@@ -201,6 +208,19 @@ class EnvironmentVariable extends BaseModel
             }
         });
 
+        static::updated(function (ModelsEnvironmentVariable $environmentVariable) {
+            // The Domains page owns the endpoint URLs, so a changed endpoint variable changes its domain.
+            if (
+                $environmentVariable->resourceable_type === Service::class
+                && ! $environmentVariable->is_preview
+                && $environmentVariable->wasChanged('value')
+                && ServiceEndpoints::isEndpointVariable($environmentVariable->key)
+            ) {
+                Service::find($environmentVariable->resourceable_id)?->applications
+                    ->each->applyServiceEndpointVariable($environmentVariable->key, $environmentVariable->value);
+            }
+        });
+
         static::saving(function (ModelsEnvironmentVariable $environmentVariable) {
             ManagedResources::guardVariable($environmentVariable);
             // A lock is permanent: no UI, API, or MCP path can unlock a variable and show its value again.
@@ -222,6 +242,29 @@ class EnvironmentVariable extends BaseModel
             $environmentVariable->compose_services = $composeServices === [] ? null : $composeServices;
             $environmentVariable->updateIsShared();
         });
+        static::updated(function (ModelsEnvironmentVariable $environmentVariable) {
+            if ($environmentVariable->is_shown_once && $environmentVariable->wasChanged(['key', 'value', 'is_shown_once'])) {
+                $environmentVariable->forgetGeneratedComposeOfResource();
+            }
+        });
+        static::deleted(function (ModelsEnvironmentVariable $environmentVariable) {
+            if ($environmentVariable->is_shown_once) {
+                $environmentVariable->forgetGeneratedComposeOfResource();
+            }
+        });
+    }
+
+    /**
+     * The generated Compose file of the resource holds the previous value of this locked variable, which the display
+     * redaction no longer knows. It is cleared, and the next parse writes it again.
+     */
+    public function forgetGeneratedComposeOfResource(): void
+    {
+        match ($this->resourceable_type) {
+            (new Application)->getMorphClass() => Application::query()->whereKey($this->resourceable_id)->whereNotNull('docker_compose')->update(['docker_compose' => null]),
+            (new Service)->getMorphClass() => Service::forgetGeneratedCompose(Service::query()->whereKey($this->resourceable_id)),
+            default => null,
+        };
     }
 
     public function isGeneratedMagicVariable(): bool
@@ -663,7 +706,8 @@ class EnvironmentVariable extends BaseModel
             if ($variable->isLockedForLogs($sharedVariables)) {
                 $secrets['locked'] = array_merge($secrets['locked'], $variable->logRedactionValues($sharedVariables));
             } elseif ($redactAllValues) {
-                $secrets['known'] = array_merge($secrets['known'], $variable->logRedactionValues($sharedVariables));
+                $values = array_filter($variable->logRedactionValues($sharedVariables), fn (string $value): bool => ! self::isPlainLogValue($variable->key, $value));
+                $secrets['known'] = array_merge($secrets['known'], $values);
             }
         }
 
@@ -677,6 +721,24 @@ class EnvironmentVariable extends BaseModel
         }
 
         return $secrets;
+    }
+
+    /**
+     * An unlocked value that cannot be a secret, so redacting it in logs only hides useful text:
+     * numbers and IP addresses (chat IDs, ports, hosts), environment names, and the domains that
+     * Coolify generates. A key that looks sensitive keeps its value redacted whatever its shape.
+     */
+    private static function isPlainLogValue(string $key, string $value): bool
+    {
+        if (preg_match('/PASS|SECRET|TOKEN|KEY|AUTH|CRED|PRIVATE|SALT|SIGN|CERT|DSN|PIN|OTP|SESSION|COOKIE/i', $key) === 1) {
+            return false;
+        }
+        if (str_starts_with($key, 'SERVICE_URL_') || str_starts_with($key, 'SERVICE_FQDN_')) {
+            return true;
+        }
+
+        return preg_match('/^[0-9][0-9.:]*$/', $value) === 1
+            || in_array(strtolower($value), ['production', 'development', 'localhost'], true);
     }
 
     /**
@@ -790,12 +852,15 @@ class EnvironmentVariable extends BaseModel
      *
      * Without a logged-in user, nobody can be checked. $denyWithoutUser rejects every new reference then: use it
      * for content that a user did not save, such as a Compose file that a deployment reads from the repository.
+     * $denyEveryNewReference rejects every new reference also with a user: use it for content that is saved
+     * without an action of the user, such as a Compose file that is loaded when the user opens a page.
      *
      * @throws ValidationException
      */
-    public static function authorizeAddedSharedVariableReferencesIn(?Model $resource, ?string $storedValue, ?string $value, string $field, bool $denyWithoutUser = false): void
+    public static function authorizeAddedSharedVariableReferencesIn(?Model $resource, ?string $storedValue, ?string $value, string $field, bool $denyWithoutUser = false, bool $denyEveryNewReference = false): void
     {
-        $user = auth()->user();
+        $user = $denyEveryNewReference ? null : auth()->user();
+        $denyWithoutUser = $denyWithoutUser || $denyEveryNewReference;
         if (! str_contains((string) $value, '{{') || (! $user instanceof User && ! $denyWithoutUser)) {
             return;
         }
@@ -806,6 +871,11 @@ class EnvironmentVariable extends BaseModel
                 continue;
             }
 
+            if ($denyEveryNewReference) {
+                throw ValidationException::withMessages([
+                    $field => "It adds a reference to the shared variable {$reference['type']}.{$reference['key']}. Check the Docker Compose file, then load it with the Load compose button.",
+                ]);
+            }
             if (! $user instanceof User) {
                 throw ValidationException::withMessages([
                     $field => "It adds a reference to the shared variable {$reference['type']}.{$reference['key']}, and no user is logged in to check that the reference is allowed. Load the Docker Compose file in Coolify as a user who can read the variable, then deploy again.",
@@ -826,19 +896,68 @@ class EnvironmentVariable extends BaseModel
     }
 
     /**
+     * Rejects a move or clone of the resource into $environment when the resource references environment (or, in
+     * another project, project) shared variables that the logged-in user cannot read there. The stored references
+     * resolve against the new environment and project after the move.
+     *
+     * @throws ValidationException
+     */
+    public static function authorizeSharedVariableReferencesInEnvironment(Model $resource, Environment $environment): void
+    {
+        $user = auth()->user();
+        if (! $user instanceof User) {
+            return;
+        }
+
+        $types = ['environment'];
+        if ((int) $environment->project_id !== (int) data_get($resource, 'environment.project_id')) {
+            $types[] = 'project';
+        }
+        $target = fn (string $type): SharedEnvironmentVariable => new SharedEnvironmentVariable([
+            'type' => $type,
+            'team_id' => $environment->project?->team_id,
+            'project_id' => $environment->project_id,
+            'environment_id' => $environment->id,
+        ]);
+        $deniedTypes = array_values(array_filter($types, fn (string $type): bool => Gate::forUser($user)->denies('viewSensitive', $target($type))));
+        if ($deniedTypes === []) {
+            return;
+        }
+
+        $values = static::query()
+            ->where('resourceable_type', $resource->getMorphClass())
+            ->where('resourceable_id', $resource->getKey())
+            ->pluck('value');
+        if ($resource instanceof Application || $resource instanceof Service) {
+            $values->push(self::composeReferenceText($resource->docker_compose_raw));
+        }
+        foreach (self::sharedVariableReferences($values->implode("\n")) as $reference) {
+            if (in_array($reference['type'], $deniedTypes, true)) {
+                throw ValidationException::withMessages([
+                    'environment_uuid' => "The resource references the shared variable {$reference['type']}.{$reference['key']}, and you cannot read the {$reference['type']} variables of the target environment.",
+                ]);
+            }
+        }
+    }
+
+    /**
      * Rejects new shared variable references in a Docker Compose file, like authorizeAddedSharedVariableReferencesIn().
      * The parser resolves references in the decoded YAML values, so escapes such as "\u007b" are decoded first.
      *
      * @throws ValidationException
      */
-    public static function authorizeAddedSharedVariableReferencesInCompose(?Model $resource, ?string $storedCompose, ?string $compose, bool $denyWithoutUser = false): void
+    public static function authorizeAddedSharedVariableReferencesInCompose(?Model $resource, ?string $storedCompose, ?string $compose, bool $denyWithoutUser = false, bool $denyEveryNewReference = false): void
     {
-        self::authorizeAddedSharedVariableReferencesIn($resource, self::composeReferenceText($storedCompose), self::composeReferenceText($compose), 'docker_compose_raw', $denyWithoutUser);
+        self::authorizeAddedSharedVariableReferencesIn($resource, self::composeReferenceText($storedCompose), self::composeReferenceText($compose), 'docker_compose_raw', $denyWithoutUser, $denyEveryNewReference);
     }
 
     /**
      * The raw Compose text, followed by every string key and value of the decoded YAML. Shared variable
      * references in this text are the references that the parser can resolve.
+     *
+     * YAML aliases repeat a node without copying the text, so the walk stops after a fixed number of nodes.
+     *
+     * @throws ValidationException when the decoded YAML has more nodes than the walk visits
      */
     public static function composeReferenceText(?string $compose): ?string
     {
@@ -853,7 +972,13 @@ class EnvironmentVariable extends BaseModel
         }
 
         $strings = [];
-        $collect = function (mixed $node) use (&$collect, &$strings): void {
+        $budget = self::COMPOSE_REFERENCE_NODE_LIMIT;
+        $collect = function (mixed $node) use (&$collect, &$strings, &$budget): void {
+            if (--$budget < 0) {
+                throw ValidationException::withMessages([
+                    'docker_compose_raw' => 'The Docker Compose file has too many values after its YAML aliases are expanded.',
+                ]);
+            }
             if (is_string($node)) {
                 $strings[] = $node;
             } elseif (is_array($node)) {

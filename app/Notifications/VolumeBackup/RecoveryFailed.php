@@ -6,9 +6,11 @@ use App\Jobs\VolumeBackupRecoveryJob;
 use App\Models\ScheduledVolumeBackupExecution;
 use App\Notifications\CustomEmailNotification;
 use App\Notifications\Dto\DiscordMessage;
+use App\Notifications\Dto\GotifyMessage;
 use App\Notifications\Dto\NtfyMessage;
 use App\Notifications\Dto\PushoverMessage;
 use App\Notifications\Dto\SlackMessage;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Notifications\Messages\MailMessage;
 
 class RecoveryFailed extends CustomEmailNotification
@@ -39,6 +41,11 @@ class RecoveryFailed extends CustomEmailNotification
         $this->containersStopped = (bool) $execution->stop_recovery_pending;
 
         $this->url = $backup?->resourceUrl();
+    }
+
+    public function mailResource(object $notifiable): ?Model
+    {
+        return $this->execution->scheduledVolumeBackup?->targetResource();
     }
 
     public function via(object $notifiable): array
@@ -107,6 +114,16 @@ class RecoveryFailed extends CustomEmailNotification
     public function toNtfy(): NtfyMessage
     {
         return new NtfyMessage(
+            title: 'Storage backup recovery failed',
+            level: 'error',
+            message: "[ACTION REQUIRED] {$this->summary()}",
+            buttons: $this->url ? [['text' => 'Open resource in Coolify', 'url' => $this->url]] : [],
+        );
+    }
+
+    public function toGotify(): GotifyMessage
+    {
+        return new GotifyMessage(
             title: 'Storage backup recovery failed',
             level: 'error',
             message: "[ACTION REQUIRED] {$this->summary()}",

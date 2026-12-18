@@ -7,6 +7,7 @@ use App\Models\NotificationThrottle;
 use App\Models\ScheduledVolumeBackup;
 use App\Notifications\CustomEmailNotification;
 use App\Notifications\Dto\DiscordMessage;
+use App\Notifications\Dto\GotifyMessage;
 use App\Notifications\Dto\NtfyMessage;
 use App\Notifications\Dto\PushoverMessage;
 use App\Notifications\Dto\SlackMessage;
@@ -48,6 +49,16 @@ class BackupSuccess extends CustomEmailNotification implements ThrottledNotifica
         return NotificationThrottle::FAILURE_REMINDER_INTERVAL_MINUTES;
     }
 
+    public function mailResource(object $notifiable): ?Model
+    {
+        return $this->backup->targetResource();
+    }
+
+    public function mailAbility(): string
+    {
+        return $this->warning ? 'viewSensitive' : 'view';
+    }
+
     public function via(object $notifiable): array
     {
         return $notifiable->getEnabledChannels($this->warning ? 'backup_failure' : 'backup_success');
@@ -74,18 +85,29 @@ class BackupSuccess extends CustomEmailNotification implements ThrottledNotifica
         };
     }
 
-    public function summary(): string
+    public function summary(bool $withWarning = true): string
     {
+        $warning = $withWarning ? $this->warning : null;
         if ($this->uploadFailed) {
-            return "Storage backup of {$this->target} ({$this->resourceName}) was created on the server, but the upload to the backup storage failed. The local archive is kept. {$this->warning}";
+            return rtrim("Storage backup of {$this->target} ({$this->resourceName}) was created on the server, but the upload to the backup storage failed. The local archive is kept. {$warning}");
         }
 
         $summary = "Storage backup of {$this->target} ({$this->resourceName}) was successful.";
 
-        return $this->warning ? $summary." Warning: {$this->warning}" : $summary;
+        return $warning ? $summary." Warning: {$warning}" : $summary;
     }
 
     public function toMail(): MailMessage
+    {
+        return $this->mail(withWarning: true);
+    }
+
+    public function toMailWithoutOutput(object $notifiable): MailMessage
+    {
+        return $this->mail(withWarning: false);
+    }
+
+    private function mail(bool $withWarning): MailMessage
     {
         $mail = new MailMessage;
         $mail->subject(match ($this->level()) {
@@ -94,7 +116,7 @@ class BackupSuccess extends CustomEmailNotification implements ThrottledNotifica
             'success' => "Coolify: Storage backup successfully done for {$this->resourceName}",
         });
         $mail->view('emails.volume-backup-result', [
-            'summary' => $this->summary(),
+            'summary' => $this->summary($withWarning),
             'frequency' => $this->frequency,
             'url' => $this->url,
         ]);
@@ -150,6 +172,16 @@ class BackupSuccess extends CustomEmailNotification implements ThrottledNotifica
     public function toNtfy(): NtfyMessage
     {
         return new NtfyMessage(
+            title: $this->warning ? 'Storage backup succeeded with a warning' : 'Storage backup successful',
+            level: $this->warning ? 'warning' : 'success',
+            message: "{$this->summary()}\n\nFrequency: {$this->frequency}.",
+            buttons: $this->url ? [['text' => 'Open resource in Coolify', 'url' => $this->url]] : [],
+        );
+    }
+
+    public function toGotify(): GotifyMessage
+    {
+        return new GotifyMessage(
             title: $this->warning ? 'Storage backup succeeded with a warning' : 'Storage backup successful',
             level: $this->warning ? 'warning' : 'success',
             message: "{$this->summary()}\n\nFrequency: {$this->frequency}.",

@@ -905,7 +905,7 @@ describe('cleanup and reconciliation', function () {
         ];
         Process::fake(['*' => Process::result(output: implode("\n", $lines))]);
 
-        (new ReconcileGithubRunnersJob)->handle();
+        (new ReconcileGithubRunnersJob($this->server->id))->handle();
 
         expect($stopped->fresh()->status)->toBe(GithubRunnerStatus::Failed)
             ->and($idle->fresh()->status)->toBe(GithubRunnerStatus::Cancelled)
@@ -914,6 +914,49 @@ describe('cleanup and reconciliation', function () {
         Queue::assertPushed(CleanupGithubRunnerJob::class, 3);
         Process::assertRan(fn (PendingProcess $process) => str_contains(remoteProcessScript($process), 'docker rm -f -v coolify-runner-orphanuuid'));
         Process::assertDidntRun(fn (PendingProcess $process) => str_contains(remoteProcessScript($process), "docker rm -f -v coolify-runner-{$healthy->uuid}"));
+    });
+
+    it('keeps the runners of another server on the same host', function (GithubRunnerStatus $status) {
+        Queue::fake();
+        $otherServer = runnerTestServer($this->team);
+        $otherConfig = runnerTestConfig($otherServer, $this->githubApp, ['labels' => ['other']]);
+        $execution = runnerTestExecution($this->githubApp, ['status' => $status, 'server_id' => $otherServer->id, 'github_runner_config_id' => $otherConfig->id, 'started_at' => now(), 'ready_at' => now()]);
+        $finished = runnerTestExecution($this->githubApp, ['status' => GithubRunnerStatus::Completed, 'server_id' => $otherServer->id]);
+
+        Process::fake(['*' => Process::result(output: implode("\n", [
+            "{$execution->uuid} coolify-runner-{$execution->uuid} running",
+            "{$finished->uuid} coolify-runner-{$finished->uuid} exited",
+        ]))]);
+
+        (new ReconcileGithubRunnersJob($otherServer->id))->handle();
+
+        expect($execution->fresh()->status)->toBe($status);
+        Process::assertDidntRun(fn (PendingProcess $process) => str_contains(remoteProcessScript($process), "coolify-runner-{$execution->uuid}"));
+        Process::assertRan(fn (PendingProcess $process) => str_contains(remoteProcessScript($process), "docker rm -f -v coolify-runner-{$finished->uuid}"));
+    })->with([
+        'provisioning' => [GithubRunnerStatus::Provisioning],
+        'idle' => [GithubRunnerStatus::Idle],
+        'running' => [GithubRunnerStatus::Running],
+    ]);
+
+    it('keeps the runners that another Coolify instance started on a shared host', function () {
+        Queue::fake();
+        $otherInstanceServerUuid = 'serverofanotherinstance';
+
+        Process::fake(['*' => Process::result(output: implode("\n", [
+            "otherrunning coolify-runner-otherrunning running {$otherInstanceServerUuid}",
+            "otherrunning coolify-runner-otherrunning-dind running {$otherInstanceServerUuid}",
+            "otherexited coolify-runner-otherexited exited {$otherInstanceServerUuid}",
+            "ownorphan coolify-runner-ownorphan running {$this->server->uuid}",
+            'legacyorphan coolify-runner-legacyorphan exited',
+        ]))]);
+
+        (new ReconcileGithubRunnersJob($this->server->id))->handle();
+
+        Process::assertDidntRun(fn (PendingProcess $process) => str_contains(remoteProcessScript($process), 'coolify-runner-otherrunning'));
+        Process::assertDidntRun(fn (PendingProcess $process) => str_contains(remoteProcessScript($process), 'coolify-runner-otherexited'));
+        Process::assertRan(fn (PendingProcess $process) => str_contains(remoteProcessScript($process), 'docker rm -f -v coolify-runner-ownorphan'));
+        Process::assertRan(fn (PendingProcess $process) => str_contains(remoteProcessScript($process), 'docker rm -f -v coolify-runner-legacyorphan'));
     });
 
     it('lets a late completed webhook replace a failure guessed from a stopped container', function () {
@@ -1025,7 +1068,7 @@ describe('cleanup and reconciliation', function () {
         $execution = runnerTestExecution($this->githubApp, ['status' => GithubRunnerStatus::Running, 'server_id' => $this->server->id, 'github_runner_config_id' => $this->config->id, 'started_at' => now()]);
         Process::fake(['*' => Process::result(errorOutput: 'Cannot connect to the Docker daemon', exitCode: 1)]);
 
-        (new ReconcileGithubRunnersJob)->handle();
+        (new ReconcileGithubRunnersJob($this->server->id))->handle();
 
         expect($execution->fresh()->status)->toBe(GithubRunnerStatus::Running);
         Queue::assertNotPushed(CleanupGithubRunnerJob::class);
@@ -1040,6 +1083,7 @@ describe('server deletion', function () {
 
     it('deletes the runner configuration and executions of the server and lets the GitHub App be deleted', function () {
         Queue::fake();
+        Process::fake();
         $running = runnerTestExecution($this->githubApp, ['status' => GithubRunnerStatus::Running, 'server_id' => $this->server->id, 'github_runner_config_id' => $this->config->id, 'runner_id' => 42]);
         $provisioning = runnerTestExecution($this->githubApp, ['status' => GithubRunnerStatus::Provisioning, 'server_id' => $this->server->id, 'github_runner_config_id' => $this->config->id]);
         $completed = runnerTestExecution($this->githubApp, ['status' => GithubRunnerStatus::Completed, 'server_id' => $this->server->id, 'runner_id' => 41]);

@@ -127,6 +127,23 @@ function githubApiUrlFromHtmlUrl(string $htmlUrl): string
 }
 
 /**
+ * The API URL of githubApiUrlFromHtmlUrl(), or null while the HTML URL has no scheme or host (a form field
+ * that the user still types). Validation of the HTML URL then reports the problem.
+ */
+function githubApiUrlFromHtmlUrlOrNull(?string $htmlUrl): ?string
+{
+    if (blank($htmlUrl)) {
+        return null;
+    }
+
+    try {
+        return githubApiUrlFromHtmlUrl($htmlUrl);
+    } catch (InvalidArgumentException) {
+        return null;
+    }
+}
+
+/**
  * Normalize a GitHub organization slug by trimming surrounding slashes and whitespace.
  *
  * @param  string|null  $organization  The raw organization value
@@ -328,7 +345,8 @@ function githubApi(?GithubApp $source, string $endpoint, string $method = 'get',
             "Error: {$errorMessage}<br>".
             'Rate Limit Status:<br>'.
             "- Remaining Calls: {$remainingCalls}<br>".
-            "- Reset Time: {$resetTime} UTC"
+            "- Reset Time: {$resetTime} UTC",
+            $response->status()
         );
     }
 
@@ -423,6 +441,7 @@ function getInstallationPath(GithubApp $source): string
         'action' => 'install',
         'github_app_id' => $source->id,
         'team_id' => $source->team_id,
+        'user_id' => auth()->id(),
     ], now()->addMinutes(60));
 
     return rtrim($source->html_url, '/')."/{$path}/installations/new?".http_build_query(['state' => $state]);

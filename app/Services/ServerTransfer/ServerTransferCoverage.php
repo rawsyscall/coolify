@@ -23,6 +23,7 @@ use App\Models\GithubApp;
 use App\Models\GithubRunnerConfig;
 use App\Models\GithubRunnerExecution;
 use App\Models\GitlabApp;
+use App\Models\GotifyNotificationSettings;
 use App\Models\ImageSbom;
 use App\Models\ImageScan;
 use App\Models\ImageScanIgnore;
@@ -83,6 +84,7 @@ use App\Models\Tag;
 use App\Models\Team;
 use App\Models\TeamInvitation;
 use App\Models\TelegramNotificationSettings;
+use App\Models\TrustedPublisher;
 use App\Models\User;
 use App\Models\UserChangelogRead;
 use App\Models\VolumeBackupS3Replica;
@@ -371,6 +373,7 @@ final class ServerTransferCoverage
         OauthSetting::class => 'Settings of the source instance.',
         OauthIdentity::class => 'User login data of the source instance.',
         PersonalAccessToken::class => 'API tokens of the source instance.',
+        TrustedPublisher::class => 'API token settings of the source instance: CI jobs exchange their OIDC tokens there.',
         UserChangelogRead::class => 'User data of the source instance.',
         ServiceTemplateRevision::class => 'Undo history of template changes on the source instance; the current compose moves with the service.',
         Star::class => 'User data of the source instance: users are not moved with a server.',
@@ -385,6 +388,7 @@ final class ServerTransferCoverage
         PushoverNotificationSettings::class => 'Team notification settings, not server data.',
         WebhookNotificationSettings::class => 'Team notification settings, not server data.',
         NtfyNotificationSettings::class => 'Team notification settings, not server data.',
+        GotifyNotificationSettings::class => 'Team notification settings, not server data.',
         CloudInitScript::class => 'Team server-creation templates, not server data.',
         ProjectSetting::class => 'Created with the project on the target; it has no settings of its own yet.',
         ApplicationDeploymentQueue::class => 'Deployment history.',

@@ -27,10 +27,11 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Psr\Http\Message\ResponseInterface;
 use Symfony\Component\HttpFoundation\File\Exception\FileNotFoundException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
-function create_standalone_postgresql($environmentId, StandaloneDocker|SwarmDocker $destination, ?array $otherData = null, string $databaseImage = 'postgres:18-alpine'): StandalonePostgresql
+function create_standalone_postgresql($environmentId, StandaloneDocker|SwarmDocker $destination, ?array $otherData = null, string $databaseImage = 'postgres:19-alpine'): StandalonePostgresql
 {
     $database = new StandalonePostgresql;
     $database->uuid = new_public_id();
@@ -217,7 +218,7 @@ function create_standalone_sqlite($environment_id, StandaloneDocker|SwarmDocker 
     $database = new StandaloneSqlite;
     $database->uuid = new_public_id();
     $database->name = 'sqlite-database-'.$database->uuid;
-    $database->image = 'peakimages/sqlite:3.54.1-v0.3.0';
+    $database->image = 'peakimages/sqlite:3.55.0-v0.4.0';
     $database->environment_id = $environment_id;
     $database->destination_id = $destination->id;
     $database->destination_type = $destination->getMorphClass();
@@ -252,6 +253,26 @@ function deleteBackupsLocally(string|array|null $filenames, Server $server, bool
 
     $foldersToCheck = collect($filenames)->map(fn ($file) => dirname($file))->unique();
     $foldersToCheck->each(fn ($folder) => deleteEmptyBackupFolder($folder, $server));
+}
+
+/**
+ * Creates a local backup directory that only its owner can open. Backup files are written by a root shell with the
+ * default umask (0644), so the closed directory keeps them from other users of the server. On a server with a
+ * non-root SSH user, the directory gets the ownership step that the sudo parser adds only to unquoted paths, as
+ * every other directory that Coolify creates there. Backup downloads read the files with sudo.
+ *
+ * @return list<string>
+ */
+function backupDirectoryCommands(string $directory, Server $server): array
+{
+    $directory = escapeshellarg($directory);
+    $commands = [...closeDataDirectoryCommands($server), 'mkdir -p '.$directory];
+    if ($server->isNonRoot()) {
+        $commands[] = ownershipCommand($directory, $server);
+    }
+    $commands[] = 'chmod 700 '.$directory;
+
+    return $commands;
 }
 
 /**
@@ -338,7 +359,17 @@ function deleteBackupsS3(string|array|null $filenames, S3Storage $s3): void
             'use_path_style_endpoint' => $s3->usesPathStyleEndpoint(),
             'aws_url' => $s3->awsUrl(),
             'http_handler' => $s3->httpHandler(),
-            'http' => $s3->httpClientOptions(),
+            // Without timeouts, an endpoint that accepts the connection and never answers blocks the caller forever.
+            'http' => array_merge($s3->httpClientOptions(), [
+                'connect_timeout' => S3Storage::CONNECTION_TIMEOUT_SECONDS,
+                'timeout' => S3Storage::REQUEST_TIMEOUT_SECONDS,
+                // Redirects are not followed, and the S3 client reads an unfollowed redirect as a deleted file.
+                'on_headers' => function (ResponseInterface $response): void {
+                    if ($response->getStatusCode() >= 300 && $response->getStatusCode() < 400) {
+                        throw new RuntimeException("The S3 endpoint answered the delete with a redirect (HTTP {$response->getStatusCode()}).");
+                    }
+                },
+            ]),
             'throw' => true,
         ]);
         $deleted = $disk->delete($filenames);

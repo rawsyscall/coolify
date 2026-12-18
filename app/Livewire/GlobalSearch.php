@@ -2,6 +2,7 @@
 
 namespace App\Livewire;
 
+use App\Livewire\Project\Resource\Create as ResourceCreate;
 use App\Models\Application;
 use App\Models\CloudInitScript;
 use App\Models\CloudProviderToken;
@@ -802,7 +803,7 @@ class GlobalSearch extends Component
                 'type' => 'navigation',
                 'description' => 'Configure email, Discord, Telegram notifications',
                 'link' => route('notifications.email'),
-                'search_text' => 'notifications alerts email discord telegram slack pushover ntfy',
+                'search_text' => 'notifications alerts email discord telegram slack pushover ntfy gotify',
             ],
             [
                 'name' => 'Analytics',
@@ -840,7 +841,7 @@ class GlobalSearch extends Component
                 'search_text' => 'team audit log activity history events',
             ] : null,
             [
-                'name' => 'Security',
+                'name' => 'Vulnerabilities',
                 'type' => 'navigation',
                 'description' => 'What each resource of your team needs, from its last image scan',
                 'link' => route('vulnerabilities'),
@@ -922,6 +923,13 @@ class GlobalSearch extends Component
                 'description' => 'Configure Ntfy notifications',
                 'link' => route('notifications.ntfy'),
                 'search_text' => 'notifications alerts ntfy push',
+            ],
+            [
+                'name' => 'Gotify Notifications',
+                'type' => 'navigation',
+                'description' => 'Configure Gotify notifications',
+                'link' => route('notifications.gotify'),
+                'search_text' => 'notifications alerts gotify push',
             ],
             [
                 'name' => 'Webhook Notifications',
@@ -1671,10 +1679,13 @@ class GlobalSearch extends Component
                 'server_id' => $this->selectedServerId,
             ];
 
-            redirectRoute($this, 'project.resource.create', [
+            $parameters = [
                 'project_uuid' => $this->selectedProjectUuid,
                 'environment_uuid' => $this->selectedEnvironmentUuid,
-            ] + $queryParams);
+            ] + $queryParams;
+            ResourceCreate::rememberChosenCreation($parameters);
+
+            redirectRoute($this, 'project.resource.create', $parameters);
         }
     }
 

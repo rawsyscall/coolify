@@ -77,6 +77,67 @@ it('redacts the resource environment values when copying or downloading logs', f
         ->assertReturned('2026-09-28T10:00:01Z booted with '.REDACTED);
 })->with(['application', 'service'])->with(['copyLogs', 'downloadAllLogs']);
 
+it('exports the raw live-view output when an owner turns off hiding secrets', function (string $resource, string $action) {
+    $parameters = $resource === 'application'
+        ? ['resource' => $this->application]
+        : ['resource' => $this->service, 'servicesubtype' => $this->serviceApplication];
+
+    Livewire::test(GetLogs::class, ['server' => $this->server, 'container' => 'test-container', ...$parameters])
+        ->call($action, false)
+        ->assertReturned('2026-09-28T10:00:01Z booted with '.GET_LOGS_EXPORT_CANARY);
+})->with(['application', 'service'])->with(['copyLogs', 'downloadAllLogs']);
+
+it('keeps redaction for a member with write access who is not an admin', function (string $action) {
+    $member = User::factory()->create();
+    $member->teams()->attach($this->server->team_id, ['role' => 'member', 'access' => json_encode([
+        ['scope' => 'resource', 'uuid' => $this->application->uuid, 'levels' => ['read', 'write']],
+    ])]);
+    $this->actingAs($member);
+
+    Livewire::test(GetLogs::class, ['server' => $this->server, 'container' => 'test-container', 'resource' => $this->application])
+        ->call($action, false)
+        ->assertReturned('2026-09-28T10:00:01Z booted with '.REDACTED);
+})->with(['copyLogs', 'downloadAllLogs']);
+
+it('does not export raw logs of another team', function (string $action) {
+    InstanceSettings::forceCreate(['id' => 0]);
+    $component = Livewire::test(GetLogs::class, ['server' => $this->server, 'container' => 'test-container', 'resource' => $this->application]);
+
+    $outsider = User::factory()->create();
+    $otherTeam = Team::factory()->create();
+    $outsider->teams()->attach($otherTeam, ['role' => 'owner']);
+    $this->actingAs($outsider);
+    session(['currentTeam' => $otherTeam]);
+
+    $component->call($action, false)->assertReturned('');
+    Process::assertNothingRan();
+})->with(['copyLogs', 'downloadAllLogs']);
+
+it('hides only environment values that can be secrets', function (string $key, string $value, bool $locked, bool $hidden) {
+    EnvironmentVariable::query()->create([
+        'key' => $key,
+        'value' => $value,
+        'is_shown_once' => $locked,
+        'resourceable_type' => $this->application->getMorphClass(),
+        'resourceable_id' => $this->application->id,
+        'is_preview' => false,
+    ]);
+    Process::fake(['*' => Process::result(output: "2026-09-28T10:00:01Z userID={$value} left")]);
+
+    Livewire::test(GetLogs::class, ['server' => $this->server, 'container' => 'test-container', 'resource' => $this->application])
+        ->call('copyLogs')
+        ->assertReturned('2026-09-28T10:00:01Z userID='.($hidden ? REDACTED : $value).' left');
+})->with([
+    'numeric id' => ['TELEGRAM_CHAT_ID', '5938660179', false, false],
+    'ip address and port' => ['LISTEN_ADDRESS', '127.0.0.1:3000', false, false],
+    'environment name' => ['NODE_ENV', 'production', false, false],
+    'generated service url' => ['SERVICE_URL_APP', 'https://app.example.com', false, false],
+    'numeric value of a sensitive key' => ['BOT_TOKEN', '5938660179', false, true],
+    'locked numeric value' => ['TELEGRAM_CHAT_ID', '5938660179', true, true],
+    'webhook url' => ['SLACK_WEBHOOK', 'https://hooks.slack.com/services/T0/B0/abcdefgh', false, true],
+    'random value' => ['UPSTREAM_ID', 'k3Jd9xQ2mZ7p', false, true],
+]);
+
 it('redacts stored and effective database passwords in exported logs', function (string $path, bool $remote) {
     $database = StandalonePostgresql::query()->create([
         'name' => 'log-redaction-database',

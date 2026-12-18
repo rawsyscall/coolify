@@ -134,6 +134,7 @@ use Symfony\Component\Yaml\Yaml;
         'swarm_replicas' => ['type' => 'integer', 'nullable' => true, 'description' => 'Swarm replicas. Only used for swarm deployments.'],
         'swarm_placement_constraints' => ['type' => 'string', 'nullable' => true, 'description' => 'Swarm placement constraints. Only used for swarm deployments.'],
         'custom_docker_run_options' => ['type' => 'string', 'nullable' => true, 'description' => 'Custom docker run options.'],
+        'custom_docker_build_options' => ['type' => 'string', 'nullable' => true, 'description' => 'Custom docker build options, for example --cache-from and --cache-to. Supports the {{COOLIFY_BRANCH}}, {{COOLIFY_RESOURCE_UUID}}, and {{SOURCE_COMMIT}} placeholders.'],
         'post_deployment_command' => ['type' => 'string', 'nullable' => true, 'description' => 'Post deployment command.'],
         'post_deployment_command_container' => ['type' => 'string', 'nullable' => true, 'description' => 'Post deployment command container.'],
         'pre_deployment_command' => ['type' => 'string', 'nullable' => true, 'description' => 'Pre deployment command.'],
@@ -250,6 +251,7 @@ class Application extends BaseModel
         'dockerfile_target_build',
         'custom_labels',
         'custom_docker_run_options',
+        'custom_docker_build_options',
         'post_deployment_command',
         'post_deployment_command_container',
         'pre_deployment_command',
@@ -326,9 +328,17 @@ class Application extends BaseModel
         'health_check_command',
         'health_check_response_text',
         'custom_docker_run_options',
+        'custom_docker_build_options',
         'docker_compose_custom_start_command',
         'docker_compose_custom_build_command',
         'custom_nginx_configuration',
+    ];
+
+    /**
+     * Credentials that the API accepts but never returns, also not to `read:sensitive` or `root` tokens.
+     */
+    public const WRITE_ONLY_ATTRIBUTES = [
+        'git_https_password',
     ];
 
     /**
@@ -339,8 +349,8 @@ class Application extends BaseModel
      */
     protected $hidden = [
         ...self::COMMAND_AND_CONFIGURATION_ATTRIBUTES,
+        ...self::WRITE_ONLY_ATTRIBUTES,
         'http_basic_auth_password',
-        'git_https_password',
         'manual_webhook_secret_github',
         'manual_webhook_secret_gitlab',
         'manual_webhook_secret_bitbucket',
@@ -353,9 +363,28 @@ class Application extends BaseModel
         'domain_port_overrides',
     ];
 
+    /**
+     * The repository URL can hold credentials (`https://user:token@host/repo`). Serialized output keeps them only
+     * where the caller can read the other secrets of the application, which makes the hidden attributes visible.
+     */
+    public function attributesToArray()
+    {
+        $attributes = parent::attributesToArray();
+        if (in_array('build_command', $this->getHidden(), true)) {
+            foreach (['git_repository', 'git_full_url'] as $key) {
+                if (array_key_exists($key, $attributes)) {
+                    $attributes[$key] = gitUrlWithoutCredentials($attributes[$key]);
+                }
+            }
+        }
+
+        return $attributes;
+    }
+
     protected function casts(): array
     {
         return [
+            'is_http_basic_auth_enabled' => 'boolean',
             'http_basic_auth_password' => 'encrypted',
             'git_https_password' => 'encrypted',
             'http_basic_auth_hash_algorithm' => HttpBasicAuthHashAlgorithm::class,
@@ -401,6 +430,10 @@ class Application extends BaseModel
         static::saving(function ($application) {
             if ($application->isDirty('docker_compose_raw')) {
                 EnvironmentVariable::authorizeAddedSharedVariableReferencesInCompose($application, $application->getOriginal('docker_compose_raw'), $application->docker_compose_raw);
+            }
+            // The generated compose holds the shared variable values of the old scope, which the display redaction no longer knows.
+            if ($application->exists && $application->isDirty(['environment_id', 'destination_id', 'destination_type']) && ! $application->isDirty('docker_compose')) {
+                $application->docker_compose = null;
             }
             $payload = [];
             if ($application->isDirty('fqdn')) {
@@ -459,6 +492,8 @@ class Application extends BaseModel
                 if ($originalBuildPack === 'dockercompose') {
                     $application->docker_compose_domains = null;
                     $application->docker_compose_raw = null;
+                    // The generated compose holds resolved secrets and is not used by other build packs.
+                    $application->docker_compose = null;
 
                     // Remove SERVICE_FQDN_* and SERVICE_URL_* environment variables
                     $application->environment_variables()
@@ -482,6 +517,13 @@ class Application extends BaseModel
                     $application->dockerfile_target_build = null;
                     $application->custom_healthcheck_found = false;
                 }
+            }
+        });
+        static::updated(function (Application $application) {
+            // A preview knows that the branch of its pull request is in the repository only for the repository that it
+            // was recorded for (ApplicationPreview::recordSameRepository()). The next webhook records it again.
+            if ($application->wasChanged(['git_repository', 'source_id', 'source_type'])) {
+                $application->previews()->update(['is_same_repository' => false]);
             }
         });
         static::created(function ($application) {
@@ -866,14 +908,25 @@ class Application extends BaseModel
         return collect(preg_split("/\r\n|\n|\r/", $labels))
             ->map(fn (string $label) => trim($label))
             ->filter(function (string $label) {
-                $key = str($label)->before('=')->trim()->lower()->value();
+                $key = str($label)->before('=')->trim()->value();
 
-                return $key !== ''
-                    && ! str_starts_with($key, 'traefik.')
-                    && ! str_starts_with($key, 'caddy')
-                    && ! str_starts_with($key, 'coolify.');
+                return $key !== '' && ! self::isReservedContainerLabelKey($key);
             })
             ->values();
+    }
+
+    /**
+     * Whether the proxy (Traefik, Caddy) or Coolify reads a container label with this key. A preview gets these
+     * labels only from Coolify: not from the custom labels of the application, and not from an image that an
+     * untrusted pull request built.
+     */
+    public static function isReservedContainerLabelKey(string $key): bool
+    {
+        $key = str($key)->trim()->lower()->value();
+
+        return str_starts_with($key, 'traefik.')
+            || str_starts_with($key, 'caddy')
+            || str_starts_with($key, 'coolify.');
     }
 
     /**
@@ -960,6 +1013,9 @@ class Application extends BaseModel
      */
     public function additionalServersUnavailableReason(?Server $server = null): ?string
     {
+        if ($this->destination_type === SwarmDocker::class) {
+            return 'Applications on Docker Swarm cannot use multiple servers.';
+        }
         if ($this->build_pack === 'dockercompose') {
             return 'Docker Compose applications cannot use multiple servers.';
         }
@@ -1076,12 +1132,12 @@ class Application extends BaseModel
 
     public function persistentStorages()
     {
-        return $this->morphMany(LocalPersistentVolume::class, 'resource');
+        return $this->morphMany(LocalPersistentVolume::class, 'resource')->orderBy('id');
     }
 
     public function fileStorages()
     {
-        return $this->morphMany(LocalFileVolume::class, 'resource');
+        return $this->morphMany(LocalFileVolume::class, 'resource')->orderBy('id');
     }
 
     public function type()
@@ -1100,6 +1156,9 @@ class Application extends BaseModel
     {
         return Attribute::make(
             get: function () {
+                if (! $this->git_based()) {
+                    return null;
+                }
                 $base_dir = $this->base_directory ?? '/';
                 if (! is_null($this->source?->html_url) && ! is_null($this->git_repository) && ! is_null($this->git_branch)) {
                     if ($this->source instanceof GiteaApp) {
@@ -1129,6 +1188,9 @@ class Application extends BaseModel
     {
         return Attribute::make(
             get: function () {
+                if (! $this->git_based()) {
+                    return null;
+                }
                 if (! is_null($this->source?->html_url) && ! is_null($this->git_repository) && ! is_null($this->git_branch)) {
                     return "{$this->sourceRepositoryUrl()}/settings/hooks";
                 }
@@ -1146,6 +1208,9 @@ class Application extends BaseModel
     {
         return Attribute::make(
             get: function () {
+                if (! $this->git_based()) {
+                    return null;
+                }
                 if (! is_null($this->source?->html_url) && ! is_null($this->git_repository) && ! is_null($this->git_branch)) {
                     if ($this->source instanceof GiteaApp) {
                         return "{$this->sourceRepositoryUrl()}/commits/branch/{$this->git_branch}";
@@ -1168,7 +1233,7 @@ class Application extends BaseModel
      */
     private function httpGitRepositoryUrl(): ?string
     {
-        $repository = $this->git_repository;
+        $repository = gitUrlWithoutCredentials($this->git_repository);
         if (! is_string($repository) || ! in_array(parse_url($repository, PHP_URL_SCHEME), ['http', 'https'], true)) {
             return null;
         }
@@ -1182,6 +1247,10 @@ class Application extends BaseModel
      */
     public function gitCommitLink(?string $link): ?string
     {
+        if (! $this->git_based()) {
+            return null;
+        }
+
         if (preg_match('/^[0-9a-f]{4,64}$/i', (string) $link) !== 1) {
             return null;
         }
@@ -1808,7 +1877,7 @@ class Application extends BaseModel
 
     public function get_last_successful_deployment(array $columns = ['*'])
     {
-        return ApplicationDeploymentQueue::where('application_id', $this->id)->where('status', ApplicationDeploymentStatus::FINISHED->value)->where('pull_request_id', 0)->orderBy('created_at', 'desc')->first($columns);
+        return ApplicationDeploymentQueue::where('application_id', $this->id)->where('status', ApplicationDeploymentStatus::FINISHED->value)->where('pull_request_id', 0)->orderByDesc('created_at')->orderByDesc('id')->first($columns);
     }
 
     public function hasDeploymentsInLastDays(int $days = 7): bool
@@ -2130,7 +2199,8 @@ class Application extends BaseModel
             ->where('pull_request_id', $deployment->pull_request_id ?? 0)
             ->where('id', '!=', $deployment->id)
             ->whereNotNull('configuration_snapshot')
-            ->latest()
+            ->orderByDesc('created_at')
+            ->orderByDesc('id')
             ->first();
 
         $deployment->update([
@@ -3047,8 +3117,8 @@ class Application extends BaseModel
                     $type = null;
                     $source = null;
                     if (is_string($volume)) {
-                        $source = str($volume)->before(':');
-                        if ($source->startsWith('./') || $source->startsWith('/') || $source->startsWith('~')) {
+                        $source = parseDockerVolumeString($volume)['source'];
+                        if (sourceIsLocal($source)) {
                             $type = str('bind');
                         }
                     } elseif (is_array($volume)) {
@@ -3073,17 +3143,7 @@ class Application extends BaseModel
                     }
                 }
             }
-            $labels = collect(data_get($service, 'labels', []));
-            if (! $labels->contains('coolify.managed')) {
-                $labels->push('coolify.managed=true');
-            }
-            if (! $labels->contains('coolify.applicationUuid='.$this->uuid)) {
-                $labels->push('coolify.applicationUuid='.$this->uuid);
-            }
-            if (! $labels->contains('coolify.type')) {
-                $labels->push('coolify.type=application');
-            }
-            data_set($service, 'labels', $labels->toArray());
+            data_set($service, 'labels', $this->withRawComposeManagementLabels((array) (data_get($service, 'labels') ?? [])));
 
             return $service;
         });
@@ -3091,6 +3151,32 @@ class Application extends BaseModel
         $this->docker_compose_raw = Yaml::dump($yaml, 10, 2);
 
         instant_remote_process($commands, $this->destination->server, false);
+    }
+
+    /**
+     * Adds the Coolify management labels to the labels of a raw Compose service. Compose accepts a
+     * `key: value` map or a `key=value` list, and the result keeps the form of the input.
+     *
+     * @param  array<int|string, mixed>  $labels
+     * @return array<int|string, mixed>
+     */
+    private function withRawComposeManagementLabels(array $labels): array
+    {
+        $managementLabels = [
+            'coolify.managed' => 'true',
+            'coolify.applicationUuid' => $this->uuid,
+            'coolify.type' => 'application',
+        ];
+
+        if (! array_is_list($labels)) {
+            return array_merge($labels, $managementLabels);
+        }
+
+        $userLabels = array_filter($labels, fn ($label) => ! is_string($label)
+            || ! array_key_exists(str($label)->before('=')->trim()->value(), $managementLabels));
+        $addedLabels = collect($managementLabels)->map(fn ($value, $key) => "{$key}={$value}")->values()->all();
+
+        return [...array_values($userLabels), ...$addedLabels];
     }
 
     /**
@@ -3301,7 +3387,17 @@ class Application extends BaseModel
             $reasonLines = $lines->take(-1);
         }
 
-        return $reasonLines->isEmpty() ? '' : '<br><br>Reason: '.$reasonLines->map(fn (string $line) => e(str($line)->limit(300)->value()))->implode('<br>');
+        $hint = '';
+        // Git prints these when the TCP connection to the Git host drops during the download.
+        if (Str::contains($errorOutput, ['RPC failed', 'early EOF', 'unexpected disconnect while reading sideband packet'])) {
+            $hint = 'The connection to the Git host broke while the server downloaded the repository. This is a network problem between the server and the Git host (for example a firewall, proxy, NAT, MTU, or a timeout of the Git host). Try again.';
+            if (! $this->settings?->is_git_shallow_clone_enabled) {
+                $hint .= ' For a large repository, set Clone depth to Shallow clone on the Advanced page of the application.';
+            }
+            $hint = '<br><br>'.e($hint);
+        }
+
+        return $reasonLines->isEmpty() ? $hint : $hint.'<br><br>Reason: '.$reasonLines->map(fn (string $line) => e(str($line)->limit(300)->value()))->implode('<br>');
     }
 
     /**
@@ -3399,9 +3495,12 @@ class Application extends BaseModel
      * Reads the Compose file from the repository and saves it only after validateDockerComposeForInjection()
      * accepts it, because the parser and the deployment build shell commands from parts of it.
      *
+     * $loadedOnPageOpen is true when the user only opened a page: the file is then loaded only without new shared
+     * variable references, because the user has not seen the content that the repository author wrote.
+     *
      * @throws DeploymentException If the Compose file is not safe to use (the message is HTML-escaped)
      */
-    public function loadComposeFile($isInit = false, ?string $restoreBaseDirectory = null, ?string $restoreDockerComposeLocation = null)
+    public function loadComposeFile($isInit = false, ?string $restoreBaseDirectory = null, ?string $restoreDockerComposeLocation = null, bool $loadedOnPageOpen = false)
     {
         // Use provided restore values or capture current values as fallback
         $initialDockerComposeLocation = $restoreDockerComposeLocation ?? $this->docker_compose_location;
@@ -3465,7 +3564,7 @@ class Application extends BaseModel
             try {
                 validateDockerComposeForInjection($composeFileContent);
                 // A deployment reads the file without a logged-in user, so a new reference must be loaded by a user first.
-                EnvironmentVariable::authorizeAddedSharedVariableReferencesInCompose($this, $this->docker_compose_raw, $composeFileContent, denyWithoutUser: true);
+                EnvironmentVariable::authorizeAddedSharedVariableReferencesInCompose($this, $this->docker_compose_raw, $composeFileContent, denyWithoutUser: true, denyEveryNewReference: $loadedOnPageOpen);
             } catch (ValidationException $e) {
                 $this->docker_compose_location = $initialDockerComposeLocation;
                 $this->base_directory = $initialBaseDirectory;
@@ -3480,15 +3579,8 @@ class Application extends BaseModel
                 throw new DeploymentException(e("The Docker Compose file at {$workdir}{$composeFile} (branch: {$this->git_branch}) is not safe to use, so Coolify did not load it. {$e->getMessage()}"));
             }
 
-            $this->docker_compose_raw = $composeFileContent;
-            $this->save();
-            $parsedServices = $this->parse();
-            if ($this->docker_compose_domains) {
-                $this->reconcileDockerComposeDomains($parsedServices);
-            }
-
             return [
-                'parsedServices' => $parsedServices,
+                'parsedServices' => $this->saveLoadedComposeFile($composeFileContent),
                 'initialDockerComposeLocation' => $this->docker_compose_location,
             ];
         } else {
@@ -3499,6 +3591,22 @@ class Application extends BaseModel
 
             throw new RuntimeException("Docker Compose file at $workdir$composeFile (branch: {$this->git_branch}) is empty.<br><br>Check that the file in the repository has content and that your changes are committed and pushed.");
         }
+    }
+
+    /**
+     * Saves a Compose file that was read from the repository and validated, parses it, and drops the domains
+     * of services that are no longer in it.
+     */
+    public function saveLoadedComposeFile(string $composeFileContent): mixed
+    {
+        $this->docker_compose_raw = $composeFileContent;
+        $this->save();
+        $parsedServices = $this->parse();
+        if ($this->docker_compose_domains) {
+            $this->reconcileDockerComposeDomains($parsedServices);
+        }
+
+        return $parsedServices;
     }
 
     private function reconcileDockerComposeDomains(mixed $parsedServices): void
@@ -3667,7 +3775,9 @@ class Application extends BaseModel
     {
         $regex = self::globToRegex($pattern);
 
-        return preg_match($regex, $path) === 1;
+        // A pattern that is still not a valid regex (e.g. the reversed range "[z-a]") matches nothing.
+        // It must not raise a warning: that would abort a webhook for every application of the push.
+        return @preg_match($regex, $path) === 1;
     }
 
     /**
@@ -3706,6 +3816,11 @@ class Application extends BaseModel
                     break;
 
                 case '[':
+                    // A bracket that is never closed is a literal character
+                    if (! $inGroup && strpos($pattern, ']', $i + 1) === false) {
+                        $regex .= '\\[';
+                        break;
+                    }
                     // Character class
                     $inGroup = true;
                     $regex .= '[';
@@ -3734,8 +3849,9 @@ class Application extends BaseModel
                 case '$':
                 case '^':
                 case '|':
+                case '#':
                 case '\\':
-                    // Escape regex special characters
+                    // Escape regex special characters and the delimiter
                     $regex .= '\\'.$c;
                     break;
 
@@ -3798,12 +3914,13 @@ class Application extends BaseModel
         }
 
         if ($hasHealthcheck && ($this->isHealthcheckDisabled() || $isInit)) {
-            $options = dockerfileHealthcheckOptions($healthcheckCommand);
-
-            $this->health_check_interval = $options['interval'] ?? $this->health_check_interval;
-            $this->health_check_timeout = $options['timeout'] ?? $this->health_check_timeout;
-            $this->health_check_start_period = $options['start_period'] ?? $this->health_check_start_period;
-            $this->health_check_retries = $options['retries'] ?? $this->health_check_retries;
+            // Set only the options that the HEALTHCHECK has, so the others keep their value. A new application
+            // has no health check values loaded yet, and copying those would write null over the column defaults.
+            foreach (dockerfileHealthcheckOptions($healthcheckCommand) as $option => $value) {
+                if ($value !== null) {
+                    $this->{"health_check_{$option}"} = $value;
+                }
+            }
             $this->custom_healthcheck_found = true;
             $this->save();
         }

@@ -52,6 +52,8 @@ class ServersController extends Controller
                 'sentinel_token',
                 'sentinel_custom_url',
                 'logdrain_config',
+                'patch_check_result',
+                'patch_check_error',
             ]);
         }
 
@@ -613,12 +615,6 @@ class ServersController extends Controller
             default => ServerRole::BOTH,
         };
 
-        if ($serverRole === ServerRole::DEPLOYMENT && ! ModelsServer::buildServers($teamId)->exists()) {
-            return response()->json([
-                'message' => 'Validation failed.',
-                'errors' => ['server_role' => ['Add a usable build server before you set this server to deployments only.']],
-            ], 422);
-        }
         if (is_null($request->instant_validate)) {
             $request->offsetSet('instant_validate', false);
         }
@@ -907,13 +903,6 @@ class ServersController extends Controller
             ], 422);
         }
 
-        if ($serverRole === ServerRole::DEPLOYMENT && ! ModelsServer::buildServers($teamId)->whereKeyNot($server->id)->exists()) {
-            return response()->json([
-                'message' => 'Validation failed.',
-                'errors' => ['server_role' => ['Add a usable build server before you set this server to deployments only.']],
-            ], 422);
-        }
-
         $proxyTypeChanged = $request->proxy_type && ! str($request->proxy_type)->lower()->exactly(str($server->proxyType())->lower());
         if ($proxyTypeChanged && ($response = $this->deployAbilityForbiddenResponse($request, 'Changing the proxy type starts the new proxy on the server, so it needs a token with the deploy permission.'))) {
             return $response;
@@ -921,7 +910,8 @@ class ServersController extends Controller
 
         $server->update($updateFields);
         if ($serverRole !== null) {
-            $server->settings()->update([
+            // Update through the model: its events turn Sentinel off on a build server.
+            $server->settings->update([
                 'server_role' => $serverRole,
                 'is_build_server' => $serverRole === ServerRole::BUILD,
             ]);
@@ -1127,6 +1117,9 @@ class ServersController extends Controller
         if ($removeSshKey && ! $deleteFromProvider) {
             if ($server->definedResources()->count() > 0) {
                 return response()->json(['message' => 'Delete the resources of the server first, then delete the server with remove_ssh_key.'], 422);
+            }
+            if (! $server->settings->is_reachable) {
+                return response()->json(['message' => 'The server is not reachable, so the SSH key cannot be removed from it. Delete the server without remove_ssh_key.'], 422);
             }
             $context = ['team_id' => $teamId, 'server_uuid' => $server->uuid, 'server_name' => $server->name, 'private_key_uuid' => $server->privateKey?->uuid];
             try {
@@ -1367,6 +1360,8 @@ class ServersController extends Controller
                 'message' => 'This server was transferred to another Coolify instance.',
             ], 422);
         }
+        // The reset ends with a connection check, which logs in to the server like a validation.
+        ModelsServer::throttleValidation($teamId, $server->ip);
 
         $validator = customApiValidator($request->all(), [
             'ssh_host_key' => 'string|nullable|max:16384',

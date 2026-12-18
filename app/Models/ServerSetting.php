@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Actions\Server\StopSentinel;
 use App\Enums\LogDrainType;
 use App\Enums\ServerRole;
 use App\Enums\TrafficIpMode;
@@ -236,6 +237,19 @@ class ServerSetting extends Model
     ];
 
     protected $casts = [
+        'delete_unused_networks' => 'boolean',
+        'delete_unused_volumes' => 'boolean',
+        'generate_exact_labels' => 'boolean',
+        'is_cloudflare_tunnel' => 'boolean',
+        'is_jump_server' => 'boolean',
+        'is_logdrain_axiom_enabled' => 'boolean',
+        'is_logdrain_custom_enabled' => 'boolean',
+        'is_logdrain_newrelic_enabled' => 'boolean',
+        'is_metrics_enabled' => 'boolean',
+        'is_sentinel_debug_enabled' => 'boolean',
+        'is_sentinel_enabled' => 'boolean',
+        'is_swarm_manager' => 'boolean',
+        'is_swarm_worker' => 'boolean',
         'force_disabled' => 'boolean',
         'image_scan_syft_timeout' => 'integer',
         'image_scan_grype_timeout' => 'integer',
@@ -295,6 +309,9 @@ class ServerSetting extends Model
         'sentinel_custom_url',
         'logdrain_config',
         'geoip_maxmind_license_key',
+        // The patch report is for team admins (ServerPolicy::viewSecurity).
+        'patch_check_result',
+        'patch_check_error',
     ];
 
     /** @var list<string>|null */
@@ -321,7 +338,24 @@ class ServerSetting extends Model
                 Log::error('Error creating server setting: '.$e->getMessage());
             }
         });
+        // Build servers cannot run Sentinel, so a build server never keeps Sentinel or metrics on.
+        static::saving(function (ServerSetting $settings) {
+            if ($settings->effectiveServerRole() === ServerRole::BUILD) {
+                $settings->is_metrics_enabled = false;
+                $settings->is_sentinel_enabled = false;
+                $settings->is_sentinel_debug_enabled = false;
+            }
+        });
         static::updated(function ($settings) {
+            if (
+                $settings->wasChanged('is_sentinel_enabled')
+                && $settings->effectiveServerRole() === ServerRole::BUILD
+                && $settings->is_usable
+                && $settings->server
+                && ! $settings->server->isTransferredAway()
+            ) {
+                StopSentinel::dispatch($settings->server);
+            }
             // A save that sets the key too (a transfer import) already has the key of the new address.
             if ($settings->wasChanged('is_cloudflare_tunnel') && ! $settings->wasChanged('ssh_host_key')) {
                 $settings->forgetSshHostKey('cloudflare_tunnel_changed');

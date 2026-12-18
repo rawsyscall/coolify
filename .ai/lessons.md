@@ -38,10 +38,14 @@
 - `Notification::fake()` records nothing for a team that has no enabled channel. Turn one on (for example `emailNotificationSettings()->update(['use_instance_email_settings' => true, '<event>_email_notifications' => true])`) before `assertSentTo`.
 - Eloquent fires `saving` on every `save()`, also when nothing is dirty, and `updateOrCreate` saves. A model guard that throws in `saving` must skip clean saves and the records Coolify itself writes (parsers, start actions), or it breaks internal paths that its tests fake.
 - In tests, turning on `is_metrics_enabled` (and other Sentinel settings) with `save()`/`update()` runs the settings hook, which starts Sentinel over a real SSH connection on the sync queue. Use `saveQuietly()` or `Queue::fake()`.
+- Do not fake a global helper in a test by defining a function with the same name in an `App\` namespace. PHP keeps the function that each call found first, so the fake fails when another test in the same worker ran that call before. Mock the model method that the helper calls (`Mockery::mock(Model::class)->makePartial()`).
 - Call `visit()` directly in each `tests/v4/Browser` test body; Pest does not mark a test that only uses helper-wrapped `visit()` as a browser test, so it fails with `sendText() on null`.
 - The root team (id 0) has `personal_team = true`, so `personal_team` does not identify a user's own team. To clean up test users, detach them from shared teams and then delete the user; never delete a team selected by a filter. A Team delete revokes the team's API tokens and deletes its private keys before any guard can stop it.
 - SQLite returns `0`/`1` for boolean columns without a `boolean` cast, while Postgres returns real booleans. A strict `=== false` check on such a column never matches in tests, so tests can pass on behavior that Postgres blocks. Add the cast or compare loosely. `Rule::exists()->where('column', false)` sends `false` as `""`, which Postgres rejects for a boolean column; use a closure (`->where(fn ($query) => $query->where('column', false))`).
 - SQLite does not enforce `varchar(255)` lengths, while Postgres rejects a longer value (`SQLSTATE[22001]`). Tests cannot show a too-long name, so assert the length or the exact value of generated strings.
+- PostgreSQL returns rows without `ORDER BY`, and rows that tie on the `ORDER BY` columns, in storage order, which changes when a row is updated or vacuumed. SQLite returns them by id, so tests pass there. End the order of every list that users see or that tests compare with `id` (`->orderBy('order')->orderBy('id')`, `->orderByDesc('created_at')->orderByDesc('id')`), also on `hasMany`/`morphMany` relations whose order reaches output. Laravel removes the order from aggregates, so `->count()` on an ordered relation still works. To prove such a fix, update a row (it moves to the end) and force a table scan with `SET LOCAL enable_indexscan = off` in the test.
+- On PostgreSQL, a failed statement stops the whole transaction (`SQLSTATE[25P02]`), and `RefreshDatabase` runs each test in one. When code catches a database error and continues, run the statement in `Model::query()->withSavepointIfNeeded(fn () => ...)`. PostgreSQL sorts text by its locale (it ignores `_`), SQLite by bytes: when the exact order of names reaches output, sort in PHP with `SORT_STRING`.
+- `$model->update([...])` drops attributes that are not in `$fillable` without an error. In tests, set such a column with `forceFill([...])->save()`; otherwise the test runs on the column default and passes or fails by chance.
 
 - `docker compose up` gives a recreated container the old mount at each path that the image declares with `VOLUME`, also a named volume or bind mount that the Compose file no longer has. Remove the old container first when a mount must go (`composeContainersWithRemovedVolumes()`); do not use `--renew-anon-volumes`, because it deletes the data of anonymous volumes.
 
@@ -91,6 +95,12 @@
 - Keep validation, preview, and save controls in a fixed footer when the body is large.
 - `x-modal-confirmation` parses `submitAction` with `resources/js/modal-confirmation.js`: quoted arguments lose their quotes, unquoted ones arrive as text. Quote text that can contain commas or parentheses.
 
+## Name every field and dialog
+- Black-box tests select by role and label, so every field and dialog needs an accessible name. `x-forms.*` with `label` names the field (through `aria-labelledby` on the label text, without the required `*`).
+- A raw `<label>` needs `for` and an `id` on its field. In a Livewire view, put `$this->getId()` in the id, because a component can render several times on one page.
+- A component that repeats on one page passes `htmlId="{{ $this->getId() }}-<field>"` to its listboxes. Without it, the ids repeat and every label points to the first row.
+- A hand-written modal panel needs `role="dialog"`, `aria-modal="true"`, and `aria-labelledby` to its title or `aria-label`.
+
 ## Verify layered UI behavior visually
 - Inspect the real layout with all conditional elements visible, especially compound status badges.
 - For animation flicker, inspect state timing, loading indicators, keyframe fill mode, and focus restoration.
@@ -123,10 +133,16 @@
 - Pass record IDs to Livewire actions instead of display values, and resolve team-scoped records on the server. When JavaScript needs text, use `@js()` or `Js::from()`.
 - Mark Livewire properties that select records or feed server-side lookups as `#[Locked]`; clients can change every other public property.
 
+## Live-test deployments in the dev instance
+- Run `php artisan horizon:terminate` in the branch's `coolify-dev-<branch>` container after code changes; queue workers keep old code until they restart.
+- To deploy a custom Compose file without an external repository, serve a bare repo with `git update-server-info` and `python3 -m http.server` on the instance's libvirt bridge IP, add a public GitHub source with that `html_url`, and disable shallow clone (dumb HTTP does not support `--depth`).
+- Baseline a regression by reverting only `app/` and `bootstrap/` to HEAD with a saved patch; a copied checkout still loads the worktree through the shared `vendor` autoloader.
+
 ## Keep host test runs away from the dev app cache
 - The repository is bind-mounted into the dev `coolify` container. Tests that call `app:init` run `optimize` and write a testing config/route cache into `bootstrap/cache`, so the dev app returns 500. For broad host test runs, set `APP_CONFIG_CACHE`, `APP_ROUTES_CACHE`, `APP_EVENTS_CACHE`, `APP_SERVICES_CACHE`, and `APP_PACKAGES_CACHE` to a temporary directory.
 
 ## Test the real runtime image
+- Do not use `mkdir` as a lock in server scripts. The uutils coreutils of Ubuntu 26.04 (`mkdir` 0.10.0) let several concurrent `mkdir` calls for one path succeed. Create a lock file with the shell instead: `(set -C; : > "$lock")` (noclobber uses `O_EXCL` in dash, bash, and BusyBox ash).
 - Deployment shell commands run in the Alpine/BusyBox helper image and pass through the non-root sudo parser. Verify new flags and shell syntax in that image and with `parseCommandsByLineForSudo()`; faked command output hides both failures.
 - Put multi-step remote shell logic in one `sh -c '<script>' sh <args>` line. The non-root parser then only puts sudo in front of it; it rewrites `x=$(...)`, `&&`, `|` and shell keywords in any other line.
 - `Server` has an identity map. Tests that create servers in several dataset cases with `RefreshDatabase` must call `Server::flushIdentityMap()` in `beforeEach`/`afterEach`, or a case reads the cached server of the previous case.

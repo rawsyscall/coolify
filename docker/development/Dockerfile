@@ -1,16 +1,16 @@
 # Versions
 # https://hub.docker.com/r/serversideup/php/tags?name=8.4-fpm-nginx-alpine
-ARG BASE_IMAGE=docker.io/serversideup/php:8.4-fpm-nginx-alpine-v5.2.2@sha256:04c4f61d2d5d8d9f01f34cfbf137606bbdf8f082dcafc4d4162e62401ecad976
+ARG BASE_IMAGE=docker.io/serversideup/php:8.4-fpm-nginx-alpine-v5.2.8@sha256:b8572296e25c99c7077835021d6bababd03662a87dbce7c9d78e57200df4f444
 ARG DISTRO=alpine-3.24
 # https://hub.docker.com/r/peakimages/cloudflared/tags
-ARG CLOUDFLARED_IMAGE=docker.io/peakimages/cloudflared:2026.11.2-v0.1.4@sha256:66a2432a4d4f848d5bb9d88bb214202ed268236ced98bfa757e7d52d1df8b7a2
+ARG CLOUDFLARED_IMAGE=docker.io/peakimages/cloudflared:2026.12.2-v0.2.3@sha256:2dd86a5eea486e49e5c8f349534e1bbd7c29328325d79027a2fa24cc9370bf53
 # https://www.postgresql.org/support/versioning/
 # Note: We are using version 18 of the postgres client (while still using postgres 15 for the postgres server) as version 15 has been removed from Alpine 3.23+ https://pkgs.alpinelinux.org/packages?name=postgresql*-client&branch=v3.23&repo=&arch=x86_64&origin=&flagged=&maintainer=
 ARG POSTGRES_VERSION=18
 # https://nginx.org/en/linux_packages.html
-ARG NGINX_VERSION=1.31.10-r1
+ARG NGINX_VERSION=1.31.11-r1
 # https://hub.docker.com/r/peakimages/aube/tags?name=node26
-ARG AUBE_IMAGE=docker.io/peakimages/aube:2.11.0-node26-v0.1.0@sha256:77780eeb44d92b07585af01d089b678e2410b513014d0d136749d91dc7aa4e31
+ARG AUBE_IMAGE=docker.io/peakimages/aube:2.12.1-node26-v0.2.2@sha256:2dd2c71460a384e72090db6ca8b5f9b238b4c4d1039875b2edc273e7ee551772
 # https://pecl.php.net/package/uv
 ARG PHP_UV_VERSION=0.3.1
 
@@ -89,6 +89,10 @@ RUN apk add --no-cache \
     lsof \
     procps \
     vim
+
+# OpenSSH 10.6 for ML-DSA keys, until the base image uses Alpine 3.25
+RUN echo "@v3.25 https://dl-cdn.alpinelinux.org/alpine/v3.25/main" >> /etc/apk/repositories && \
+    apk add --no-cache --upgrade openssh-client-default@v3.25 openssh-keygen@v3.25
 
 # Install PHP extensions
 # uv: Reverb uses an ext-uv event loop instead of stream_select(), which fails at 1024 open files (FD_SETSIZE)

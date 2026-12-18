@@ -46,6 +46,7 @@ use App\Http\Controllers\Api\SharedEnvironmentVariablesController;
 use App\Http\Controllers\Api\StaticSiteArchivesController;
 use App\Http\Controllers\Api\TagsController;
 use App\Http\Controllers\Api\TeamController;
+use App\Http\Controllers\Api\TrustedPublisherTokenController;
 use App\Http\Controllers\Api\VolumeBackupsController;
 use App\Http\Controllers\Api\VulnerabilitiesController;
 use App\Http\Controllers\Api\VultrController;
@@ -61,6 +62,10 @@ Route::group([
 
 Route::post('/feedback', [OtherController::class, 'feedback'])
     ->middleware('throttle:feedback');
+
+// A CI job exchanges its OIDC ID token for a short-lived API token, so it needs no stored token.
+Route::post('/v1/auth/oidc/token', [TrustedPublisherTokenController::class, 'exchange'])
+    ->middleware([ApiAllowed::class, 'throttle:trusted-publisher']);
 
 Route::group([
     'middleware' => ['api.ip.allowed', 'auth:sanctum', 'api.token.team', 'api.ability:write'],
@@ -99,6 +104,8 @@ Route::group([
     Route::patch('/notifications/pushover', [NotificationsController::class, 'update_pushover'])->middleware(['api.ability:write']);
     Route::get('/notifications/ntfy', [NotificationsController::class, 'ntfy'])->middleware(['api.ability:read']);
     Route::patch('/notifications/ntfy', [NotificationsController::class, 'update_ntfy'])->middleware(['api.ability:write']);
+    Route::get('/notifications/gotify', [NotificationsController::class, 'gotify'])->middleware(['api.ability:read']);
+    Route::patch('/notifications/gotify', [NotificationsController::class, 'update_gotify'])->middleware(['api.ability:write']);
     Route::get('/notifications/webhook', [NotificationsController::class, 'webhook'])->middleware(['api.ability:read']);
     Route::patch('/notifications/webhook', [NotificationsController::class, 'update_webhook'])->middleware(['api.ability:write']);
     Route::get('/settings/email', [InstanceEmailSettingsController::class, 'show'])->middleware(['api.ability:read']);
@@ -337,6 +344,9 @@ Route::group([
     Route::put('/applications/{uuid}/storages/{storage_uuid}/backups', [VolumeBackupsController::class, 'upsert'])
         ->defaults('resource_type', 'application')
         ->middleware(['api.ability:write']);
+    Route::get('/applications/{uuid}/storages/{storage_uuid}/backups/executions', [VolumeBackupsController::class, 'executions'])
+        ->defaults('resource_type', 'application')
+        ->middleware(['api.ability:read']);
     Route::post('/applications/{uuid}/storages/{storage_uuid}/backups/run', [VolumeBackupsController::class, 'run'])
         ->defaults('resource_type', 'application')
         ->middleware(['api.ability:write', 'api.ability:deploy']);
@@ -423,6 +433,9 @@ Route::group([
     Route::put('/databases/{uuid}/storages/{storage_uuid}/backups', [VolumeBackupsController::class, 'upsert'])
         ->defaults('resource_type', 'database')
         ->middleware(['api.ability:write']);
+    Route::get('/databases/{uuid}/storages/{storage_uuid}/backups/executions', [VolumeBackupsController::class, 'executions'])
+        ->defaults('resource_type', 'database')
+        ->middleware(['api.ability:read']);
     Route::post('/databases/{uuid}/storages/{storage_uuid}/backups/run', [VolumeBackupsController::class, 'run'])
         ->defaults('resource_type', 'database')
         ->middleware(['api.ability:write', 'api.ability:deploy']);
@@ -469,6 +482,9 @@ Route::group([
     Route::put('/services/{uuid}/storages/{storage_uuid}/backups', [VolumeBackupsController::class, 'upsert'])
         ->defaults('resource_type', 'service')
         ->middleware(['api.ability:write']);
+    Route::get('/services/{uuid}/storages/{storage_uuid}/backups/executions', [VolumeBackupsController::class, 'executions'])
+        ->defaults('resource_type', 'service')
+        ->middleware(['api.ability:read']);
     Route::post('/services/{uuid}/storages/{storage_uuid}/backups/run', [VolumeBackupsController::class, 'run'])
         ->defaults('resource_type', 'service')
         ->middleware(['api.ability:write', 'api.ability:deploy']);

@@ -5,9 +5,11 @@ namespace App\Notifications\Server;
 use App\Models\Server;
 use App\Notifications\CustomEmailNotification;
 use App\Notifications\Dto\DiscordMessage;
+use App\Notifications\Dto\GotifyMessage;
 use App\Notifications\Dto\NtfyMessage;
 use App\Notifications\Dto\PushoverMessage;
 use App\Notifications\Dto\SlackMessage;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Notifications\Messages\MailMessage;
 
 /**
@@ -18,6 +20,11 @@ class HostKeyChanged extends CustomEmailNotification
     public function __construct(public Server $server)
     {
         $this->onQueue('high');
+    }
+
+    public function mailResource(object $notifiable): ?Model
+    {
+        return $this->server;
     }
 
     public function via(object $notifiable): array
@@ -71,6 +78,16 @@ class HostKeyChanged extends CustomEmailNotification
     public function toNtfy(): NtfyMessage
     {
         return new NtfyMessage(
+            title: 'SSH host key changed',
+            level: 'error',
+            message: $this->text(),
+            buttons: [['text' => 'Check the new key', 'url' => $this->url()]],
+        );
+    }
+
+    public function toGotify(): GotifyMessage
+    {
+        return new GotifyMessage(
             title: 'SSH host key changed',
             level: 'error',
             message: $this->text(),

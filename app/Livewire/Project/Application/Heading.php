@@ -10,6 +10,8 @@ use App\Models\Application;
 use App\Models\ApplicationDeploymentQueue;
 use App\Services\ImageScan\ImageScanPolicyResolver;
 use App\Services\ImageScan\SecurityCard;
+use App\Services\ProjectConfig\ManagedResources;
+use App\Support\StopProgress;
 use App\Traits\ListensToTeamChannel;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Livewire\Attributes\Computed;
@@ -77,9 +79,14 @@ class Heading extends Component
             && auth()->user()?->can('update', $this->application);
     }
 
+    /**
+     * Nobody can load the Compose file of an application that coolify.json manages, so its deployment loads it.
+     */
     public function needsComposeFile(): bool
     {
-        return $this->application->build_pack === 'dockercompose' && is_null($this->application->docker_compose_raw);
+        return $this->application->build_pack === 'dockercompose'
+            && is_null($this->application->docker_compose_raw)
+            && ! ManagedResources::isManaged($this->application);
     }
 
     public function loadComposeFile(bool $isInit = false)
@@ -91,7 +98,7 @@ class Heading extends Component
                 return;
             }
 
-            $loaded = $this->application->loadComposeFile();
+            $loaded = $this->application->loadComposeFile(loadedOnPageOpen: $isInit);
             if (is_null(data_get($loaded, 'parsedServices'))) {
                 $this->dispatch('error', 'Failed to parse your docker-compose file. Please check the syntax and try again.');
 
@@ -150,19 +157,6 @@ class Heading extends Component
     public function manualCheckStatus()
     {
         $this->checkStatus();
-    }
-
-    /**
-     * Log-page URL of the deployment currently running for this application, so a
-     * "Deploying… View log" indicator can link back to it after the user navigates
-     * away. Re-evaluated on the heading's 10s poll. Null when nothing is running.
-     */
-    public function getRunningDeploymentUrlProperty(): ?string
-    {
-        return ApplicationDeploymentQueue::where('application_id', $this->application->id)
-            ->whereIn('status', ['in_progress', 'queued'])
-            ->orderByDesc('id')
-            ->value('deployment_url');
     }
 
     /**
@@ -298,7 +292,9 @@ class Heading extends Component
             $this->authorize('deploy', $this->application);
 
             $this->dispatch('info', 'Gracefully stopping application.<br/>It could take a while depending on the application.');
+            StopProgress::start($this->application, $this->application->settings->stopGracePeriodSeconds());
             StopApplication::dispatch($this->application, false, $this->docker_cleanup);
+            $this->dispatch('resourceStopStarted');
             auditLog('ui.application.stopped', [
                 'team_id' => $this->application->team()?->id,
                 'application_uuid' => $this->application->uuid,
