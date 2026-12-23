@@ -3,6 +3,7 @@
 use App\Actions\Server\ShareServer;
 use App\Enums\ServerSharePermission;
 use App\Jobs\RestartProxyJob;
+use App\Livewire\Project\New\GithubPrivateRepositoryDeployKey;
 use App\Livewire\Project\Shared\GetLogs;
 use App\Livewire\Server\Charts;
 use App\Livewire\Server\DockerCleanup;
@@ -152,6 +153,35 @@ it('lets a team place resources on a shared server only with the Deploy permissi
     $copy = sharedCopyWith(...$permissions);
 
     expect(Gate::forUser($this->teamAdmin)->allows('placeResource', $copy))->toBe($allowed);
+})->with([
+    'with Deploy' => [[ServerSharePermission::Deploy], true],
+    'without Deploy' => [permissionsExcept(ServerSharePermission::Deploy), false],
+]);
+
+it('scans the repository of a new application on a shared server only with the Deploy permission', function (array $permissions, bool $scans) {
+    $copy = sharedCopyWith(...$permissions);
+    $project = Project::factory()->create(['team_id' => $this->team->id]);
+    $environment = Environment::factory()->create(['project_id' => $project->id]);
+    $deployKey = PrivateKey::factory()->create(['team_id' => $this->team->id]);
+    actAs($this->teamAdmin, $this->team);
+
+    $component = Livewire::test(GithubPrivateRepositoryDeployKey::class, ['type' => 'private-deploy-key'])
+        ->set('parameters', ['project_uuid' => $project->uuid, 'environment_uuid' => $environment->uuid])
+        ->set('query', ['destination' => $copy->standaloneDockers()->sole()->uuid])
+        ->call('setPrivateKey', $deployKey->id)
+        ->set('repository_url', 'git@github.com:acme/web.git')
+        ->set('branch', 'main')
+        ->call('detectRepository');
+
+    $ranScan = fn (PendingProcess $process): bool => str_contains(remoteProcessScript($process), 'ls-tree')
+        && str_contains(remoteProcessScript($process), "'deploy'@'203.0.113.10'");
+    if ($scans) {
+        $component->assertOk();
+        Process::assertRan($ranScan);
+    } else {
+        $component->assertForbidden();
+        Process::assertDidntRun($ranScan);
+    }
 })->with([
     'with Deploy' => [[ServerSharePermission::Deploy], true],
     'without Deploy' => [permissionsExcept(ServerSharePermission::Deploy), false],
