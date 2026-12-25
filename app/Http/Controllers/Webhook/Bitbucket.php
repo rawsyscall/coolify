@@ -126,7 +126,8 @@ class Bitbucket extends Controller
                 }
                 TransferFinishChecklist::recordWebhook('application', $application->uuid);
                 $isFunctional = $application->destination->server->isFunctional();
-                if (! $isFunctional) {
+                // A close is not sent again, so its cleanup runs also while the server is down.
+                if (! $isFunctional && $context->action !== 'preview_close') {
                     $return_payloads->push([
                         'application' => $application->name,
                         'status' => 'failed',
