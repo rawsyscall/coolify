@@ -2847,6 +2847,15 @@ $siteAddress {
     }
 
     /**
+     * Whether the CPU architecture was collected. gatherServerMetadata() stores "Unknown" when the
+     * server did not report it.
+     */
+    public function hasKnownArchitecture(): bool
+    {
+        return ! in_array(data_get($this->server_metadata, 'arch'), [null, '', 'Unknown'], true);
+    }
+
+    /**
      * Parse `nvidia-smi --query-gpu=index,uuid,memory.total,name --format=csv,noheader,nounits` lines.
      * The name is the last column because it can contain commas.
      *

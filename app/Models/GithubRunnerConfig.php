@@ -14,6 +14,11 @@ class GithubRunnerConfig extends BaseModel
      */
     public const DEFAULT_LABELS = ['self-hosted', 'linux'];
 
+    /**
+     * Architecture label of GitHub for each `uname -m` value that the official runner image supports.
+     */
+    private const ARCHITECTURE_LABELS = ['x86_64' => 'x64', 'aarch64' => 'arm64'];
+
     protected $fillable = [
         'server_id',
         'github_app_id',
@@ -62,13 +67,20 @@ class GithubRunnerConfig extends BaseModel
     }
 
     /**
-     * Labels sent to GitHub when a runner is registered.
+     * Labels sent to GitHub when a runner is registered. A server whose architecture is unknown or not
+     * supported gets no architecture label, so it never runs a job that asks for one.
      *
      * @return array<int, string>
      */
     public function registeredLabels(): array
     {
-        return array_values(array_unique([...self::DEFAULT_LABELS, ...array_map('strtolower', $this->labels ?? [])]));
+        $architecture = self::ARCHITECTURE_LABELS[data_get($this->server, 'server_metadata.arch', '')] ?? null;
+
+        return array_values(array_unique([
+            ...self::DEFAULT_LABELS,
+            ...array_filter([$architecture]),
+            ...array_map('strtolower', $this->labels ?? []),
+        ]));
     }
 
     /**
@@ -87,6 +99,28 @@ class GithubRunnerConfig extends BaseModel
         }
 
         return array_diff($requested, $this->registeredLabels()) === [];
+    }
+
+    /**
+     * Also accepts a job whose only open question is the architecture of a server that is not detected yet.
+     * GitHub announces a queued job once, so a job refused before the detection would never start.
+     * Provisioning uses matchesLabels(), so the job waits in the queue until the architecture is known.
+     * If it does not match then, the job is dropped after the queue wait timeout.
+     *
+     * @param  array<int, string>  $requestedLabels
+     */
+    public function canQueueLabels(array $requestedLabels): bool
+    {
+        if ($this->matchesLabels($requestedLabels)) {
+            return true;
+        }
+        if ($this->server === null || $this->server->hasKnownArchitecture()) {
+            return false;
+        }
+
+        return collect(self::ARCHITECTURE_LABELS)->contains(fn (string $architecture) => $this->matchesLabels(
+            array_filter($requestedLabels, fn (string $label) => strtolower($label) !== $architecture)
+        ));
     }
 
     public function occupiedRunnerCount(): int

@@ -15,6 +15,7 @@ use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Compares runner executions with the runner containers on each runner server. It cleans up
@@ -126,6 +127,7 @@ class ReconcileGithubRunnersJob implements ShouldBeUnique, ShouldQueue
         if ($output === null) {
             return;
         }
+        $this->detectMissingArchitecture($server);
         [$containers, $otherServerUuids] = $this->parseContainers($output, $server->uuid);
 
         $executions = GithubRunnerExecution::query()
@@ -151,6 +153,31 @@ class ReconcileGithubRunnersJob implements ShouldBeUnique, ShouldQueue
             }
             instant_remote_process(GithubRunnerContainer::cleanupCommands($uuid), $server, false, timeout: $remaining, maxAttempts: 1);
         }
+    }
+
+    /**
+     * Servers that were validated before Coolify collected server details have no architecture, so their
+     * runners would never run jobs that ask for one.
+     */
+    private function detectMissingArchitecture(Server $server): void
+    {
+        if ($server->hasKnownArchitecture()) {
+            return;
+        }
+
+        $architecture = instant_remote_process([remoteCommandWithTimeout('uname -m')], $server, false, timeout: self::LIST_TIMEOUT_SECONDS, maxAttempts: 1);
+        if (! preg_match('/\A\w+\z/', (string) $architecture)) {
+            return;
+        }
+
+        // Merge into the saved row: server_metadata also holds the transfer and migration state, and a
+        // validation can store the architecture while this check runs.
+        DB::transaction(function () use ($server, $architecture) {
+            $locked = Server::query()->lockForUpdate()->find($server->id);
+            if ($locked && ! $locked->hasKnownArchitecture()) {
+                $locked->update(['server_metadata' => [...($locked->server_metadata ?? []), 'arch' => $architecture]]);
+            }
+        });
     }
 
     /**
