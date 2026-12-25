@@ -2180,7 +2180,7 @@ class Application extends BaseModel
         return ApplicationConfigurationSnapshot::hashSnapshot($this->deploymentConfigurationSnapshot());
     }
 
-    public function markDeploymentConfigurationApplied(?ApplicationDeploymentQueue $deployment = null): void
+    public function markDeploymentConfigurationApplied(?ApplicationDeploymentQueue $deployment = null, ?array $snapshot = null): void
     {
         $this->refresh();
 
@@ -2190,7 +2190,7 @@ class Application extends BaseModel
             return;
         }
 
-        $snapshot = $this->deploymentConfigurationSnapshot();
+        $snapshot ??= $this->deploymentConfigurationSnapshot();
         $hash = ApplicationConfigurationSnapshot::hashSnapshot($snapshot);
 
         $previousDeployment = ApplicationDeploymentQueue::query()
