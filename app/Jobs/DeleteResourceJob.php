@@ -318,6 +318,15 @@ class DeleteResourceJob implements ShouldBeEncrypted, ShouldQueue
             $this->resource->delete();
         }
 
+        // A pull request that was opened again has a new preview that uses the same containers, so only the old record goes.
+        if (ApplicationPreview::where('application_id', $application->id)->where('pull_request_id', $pull_request_id)->exists()) {
+            $this->deleteApplicationPreviewLocally();
+
+            return;
+        }
+
+        $isFunctional = $server->isFunctional();
+
         // Cancel any active deployments for this PR (same logic as API cancel_deployment)
         $activeDeployments = ApplicationDeploymentQueue::where('application_id', $application->id)
             ->where('pull_request_id', $pull_request_id)
@@ -339,6 +348,10 @@ class DeleteResourceJob implements ShouldBeEncrypted, ShouldQueue
 
                 // Add cancellation log entry
                 $activeDeployment->addLogEntry('Deployment cancelled: Pull request closed.', 'stderr');
+
+                if (! $isFunctional) {
+                    continue;
+                }
 
                 // Check if helper container exists and kill it
                 $deployment_uuid = $activeDeployment->deployment_uuid;
@@ -364,6 +377,12 @@ class DeleteResourceJob implements ShouldBeEncrypted, ShouldQueue
             } catch (\Throwable $e) {
                 \Log::warning("Failed to advance deployment queue after deleting preview {$this->resource->id}: {$e->getMessage()}");
             }
+        }
+
+        // The containers, volumes, and folder of the preview stay on the server. The preview stays soft deleted,
+        // so cleanup:stucked-resources runs this job again; a deleted record could never be cleaned up later.
+        if (! $isFunctional) {
+            return;
         }
 
         try {

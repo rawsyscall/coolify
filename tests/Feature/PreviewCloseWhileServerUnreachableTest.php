@@ -7,10 +7,12 @@ use App\Models\Application;
 use App\Models\ApplicationDeploymentQueue;
 use App\Models\ApplicationPreview;
 use App\Models\Environment;
+use App\Models\PrivateKey;
 use App\Models\Project;
 use App\Models\Server;
 use App\Models\Team;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Process\PendingProcess;
 use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Facades\Queue;
 
@@ -166,6 +168,122 @@ it('cleans up a pull request that a manual webhook closes while the server is do
         ],
     ]],
 ]);
+
+/**
+ * An application with the preview of pull request 7 on a server, and a fake of the server that lists one
+ * container of that preview.
+ *
+ * @return array{0: Server, 1: Application, 2: ApplicationPreview}
+ */
+function previewOnServerWithContainer(array &$sentToServer): array
+{
+    Server::flushIdentityMap();
+    config(['constants.ssh.mux_enabled' => false, 'constants.ssh.host_key_checking' => 'off']);
+    $team = Team::factory()->create();
+    $environment = Environment::factory()->create(['project_id' => Project::factory()->create(['team_id' => $team->id])->id]);
+    $server = Server::factory()->create(['team_id' => $team->id, 'private_key_id' => PrivateKey::factory()->create(['team_id' => $team->id])->id]);
+    $server->settings->update(['is_reachable' => true, 'is_usable' => true, 'force_disabled' => false]);
+    $destination = $server->standaloneDockers()->firstOrFail();
+    $application = Application::create([
+        'name' => 'closed-pr-full-path-app',
+        'git_repository' => 'https://github.com/test-org/test-repo',
+        'git_branch' => 'main',
+        'build_pack' => 'nixpacks',
+        'ports_exposes' => '3000',
+        'environment_id' => $environment->id,
+        'destination_id' => $destination->id,
+        'destination_type' => $destination->getMorphClass(),
+    ]);
+    $preview = ApplicationPreview::create([
+        'application_id' => $application->id,
+        'pull_request_id' => 7,
+        'pull_request_html_url' => 'https://github.com/test-org/test-repo/pull/7',
+    ]);
+    Process::fake(function (PendingProcess $process) use (&$sentToServer, $application) {
+        $script = remoteProcessScript($process);
+        $sentToServer[] = $script;
+
+        return Process::result(output: str_contains($script, 'docker ps') ? json_encode([
+            'ID' => 'c0ffee000007',
+            'Names' => "{$application->uuid}-pr-7",
+            'State' => 'running',
+            'Labels' => "coolify.managed=true,coolify.applicationUuid={$application->uuid},coolify.pullRequestId=7",
+        ]) : '');
+    });
+
+    return [$server, $application, $preview];
+}
+
+it('keeps the closed preview while the server is down and removes its containers at the next cleanup', function () {
+    $sentToServer = [];
+    [$server, $application, $preview] = previewOnServerWithContainer($sentToServer);
+    $deployment = ApplicationDeploymentQueue::create([
+        'application_id' => $application->id,
+        'deployment_uuid' => 'closedprfullpath00000007',
+        'server_id' => $server->id,
+        'destination_id' => $application->destination_id,
+        'commit' => 'abc1234',
+        'pull_request_id' => 7,
+        'status' => ApplicationDeploymentStatus::QUEUED->value,
+    ]);
+
+    // The pull request is closed while the server is down. The deletion job runs for real.
+    $server->settings->update(['is_reachable' => false]);
+    CleanupPreviewDeployment::run($application->fresh(), 7, $preview);
+
+    // The user no longer sees the preview, but its record stays for the cleanup of the server.
+    expect($deployment->fresh()->status)->toBe(ApplicationDeploymentStatus::CANCELLED_BY_USER->value)
+        ->and(ApplicationPreview::find($preview->id))->toBeNull()
+        ->and(ApplicationPreview::withTrashed()->find($preview->id))->not->toBeNull()
+        ->and($sentToServer)->toBe([]);
+
+    // The server is back, and the daily cleanup of stuck resources runs.
+    $server->settings->update(['is_reachable' => true]);
+    Server::flushIdentityMap();
+    $this->artisan('cleanup:stucked-resources')->run();
+
+    expect(ApplicationPreview::withTrashed()->find($preview->id))->toBeNull()
+        ->and(implode("\n", $sentToServer))->toContain("docker rm -f '{$application->uuid}-pr-7'");
+});
+
+it('cancels the deployment of a preview that a user deletes while the server is down, without reaching the server', function () {
+    $sentToServer = [];
+    [$server, $application, $preview] = previewOnServerWithContainer($sentToServer);
+    $deployment = ApplicationDeploymentQueue::create([
+        'application_id' => $application->id,
+        'deployment_uuid' => 'deletedpreview0000000007',
+        'server_id' => $server->id,
+        'destination_id' => $application->destination_id,
+        'commit' => 'abc1234',
+        'pull_request_id' => 7,
+        'status' => ApplicationDeploymentStatus::IN_PROGRESS->value,
+    ]);
+    $server->settings->update(['is_reachable' => false]);
+    Server::flushIdentityMap();
+
+    (new DeleteResourceJob($preview))->handle();
+
+    expect($deployment->fresh()->status)->toBe(ApplicationDeploymentStatus::CANCELLED_BY_USER->value)
+        ->and(ApplicationPreview::withTrashed()->find($preview->id)?->trashed())->toBeTrue()
+        ->and($sentToServer)->toBe([]);
+});
+
+it('does not touch the containers of a pull request that was opened again before the cleanup ran', function () {
+    $sentToServer = [];
+    [, $application, $closedPreview] = previewOnServerWithContainer($sentToServer);
+    $closedPreview->delete();
+    $reopenedPreview = ApplicationPreview::create([
+        'application_id' => $application->id,
+        'pull_request_id' => 7,
+        'pull_request_html_url' => 'https://github.com/test-org/test-repo/pull/7',
+    ]);
+
+    $this->artisan('cleanup:stucked-resources')->run();
+
+    expect(ApplicationPreview::withTrashed()->find($closedPreview->id))->toBeNull()
+        ->and(ApplicationPreview::find($reopenedPreview->id))->not->toBeNull()
+        ->and(implode("\n", $sentToServer))->not->toContain('docker rm')->not->toContain('docker stop');
+});
 
 it('cancels the deployments and deletes the preview of a closed pull request while the server is down', function () {
     Server::flushIdentityMap();

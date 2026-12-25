@@ -60,6 +60,8 @@ beforeEach(function () {
         'private_key_id' => $privateKey->id,
         'user' => 'deploy',
     ]);
+    // The delete job sends commands only to a functional server.
+    $server->settings->update(['is_reachable' => true, 'is_usable' => true]);
     $destination = StandaloneDocker::where('server_id', $server->id)->firstOrFail();
     $project = Project::factory()->create(['team_id' => $team->id]);
     $environment = $project->environments()->first()
