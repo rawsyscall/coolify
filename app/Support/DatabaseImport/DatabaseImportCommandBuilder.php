@@ -9,6 +9,10 @@ use InvalidArgumentException;
 
 class DatabaseImportCommandBuilder
 {
+    public const string POSTGRESQL_DATABASE_PATTERN = '/\A[A-Za-z_][A-Za-z0-9_$-]{0,62}\z/';
+
+    public const array POSTGRESQL_DATABASE_RULES = ['nullable', 'string', 'regex:'.self::POSTGRESQL_DATABASE_PATTERN];
+
     /**
      * Shell helpers shared by every restore script. The backup inside the database
      * container is plain or gzip-compressed (bz2, xz and zip are decompressed by
@@ -190,11 +194,12 @@ AWK;
      * @param  bool  $restoreMysqlUsers  MySQL and MariaDB all-databases backups: also restore the system databases
      *                                   (users, passwords and privileges). Off by default, because the source
      *                                   passwords would replace the ones Coolify stores for this database.
+     * @param  string|null  $postgresqlDatabase  PostgreSQL single-database restore: an existing target database.
      */
-    public function buildRestoreCommand(object $resource, string $path, bool $dumpAll, bool $replaceExisting = false, bool $keepOwners = false, ?string $sqliteDatabase = null, bool $restoreMysqlUsers = false): string
+    public function buildRestoreCommand(object $resource, string $path, bool $dumpAll, bool $replaceExisting = false, bool $keepOwners = false, ?string $sqliteDatabase = null, bool $restoreMysqlUsers = false, ?string $postgresqlDatabase = null): string
     {
         $script = match ($this->databaseType($resource)) {
-            'postgresql' => $this->postgresqlPrelude($resource).($dumpAll ? $this->postgresqlDumpAll() : $this->postgresqlSingle($replaceExisting, $keepOwners)),
+            'postgresql' => $this->postgresqlPrelude($resource).($dumpAll ? $this->postgresqlDumpAll() : $this->postgresqlSingle($replaceExisting, $keepOwners, $postgresqlDatabase)),
             'mysql' => $this->mysql('mysql', 'MYSQL', $dumpAll, $restoreMysqlUsers),
             'mariadb' => $this->mysql('mariadb', 'MARIADB', $dumpAll, $restoreMysqlUsers),
             'mongodb' => $this->mongodb($replaceExisting),
@@ -360,16 +365,37 @@ SH;
      * Archives skip owners and privileges unless they are kept, because a single missing
      * role would roll back the whole single-transaction restore.
      */
-    private function postgresqlSingle(bool $replaceExisting, bool $keepOwners): string
+    private function postgresqlSingle(bool $replaceExisting, bool $keepOwners, ?string $postgresqlDatabase): string
     {
+        $target = trim($postgresqlDatabase ?? '');
+        $database = '${POSTGRES_DB:-$pg_user}';
+        $check = 'check_connection';
+        $targetCheck = '';
+        if ($target !== '') {
+            if (preg_match(self::POSTGRESQL_DATABASE_PATTERN, $target) !== 1) {
+                throw new InvalidArgumentException('Invalid PostgreSQL target database name.');
+            }
+
+            $database = escapeshellarg($target);
+            $check = 'check_target';
+            $targetCheck = <<<'SH'
+check_target() {
+  check_connection
+  if ! target_exists=$(printf '%s\n' "SELECT 1 FROM pg_database WHERE datname = :'db';" | psql -X -v ON_ERROR_STOP=1 -At -v db="$db" -U "$pg_user" -d template1); then
+    fail 'The PostgreSQL target database could not be checked. Nothing was changed.'
+  fi
+  [ "$target_exists" = 1 ] || fail "The PostgreSQL target database \"$db\" does not exist. Nothing was changed."
+}
+
+SH;
+        }
+
         // Every restore runs in one transaction, so a failure part-way rolls back and leaves the
         // current data as it was, also when --clean dropped objects first.
         $owners = $keepOwners ? '' : ' --no-owner --no-acl';
         $clean = $replaceExisting ? ' --clean --if-exists' : '';
         $suffix = bin2hex(random_bytes(16));
-        $sqlRestore = $replaceExisting ? "\n  new=coolify_restore_new_{$suffix}\n  old=coolify_restore_old_{$suffix}\n".<<<'SH'
-
-  check_connection
+        $sqlRestore = $replaceExisting ? "\n  new=coolify_restore_new_{$suffix}\n  old=coolify_restore_old_{$suffix}\n\n  {$check}\n".<<<'SH'
   echo 'SQL backups cannot replace single objects. The backup is restored into a new database first; the current database is replaced only when that restore succeeds.'
   if ! existing=$(printf '%s\n' "SELECT 1 FROM pg_database WHERE datname IN (:'new', :'old');" | psql -v ON_ERROR_STOP=1 -At -v new="$new" -v old="$old" -U "$pg_user" -d template1); then
     fail 'The temporary database names could not be checked. Nothing was changed.'
@@ -387,16 +413,14 @@ SH;
     fail 'The current database is in use and could not be replaced. Nothing was changed.'
   fi
   PGOPTIONS='-c client_min_messages=warning' dropdb --maintenance-db=template1 -U "$pg_user" --if-exists "$old" || exit 1
-SH : <<<'SH'
-
-  check_connection
+SH : "\n  {$check}\n".<<<'SH'
   stream | psql -v ON_ERROR_STOP=1 --single-transaction -U "$pg_user" -d "$db"
 SH;
 
         return <<<SH
-db=\${POSTGRES_DB:-\$pg_user}
+{$targetCheck}db={$database}
 if [ "\$(stream | head -c 5)" = PGDMP ] || is_tar; then
-  check_connection
+  {$check}
   stream | pg_restore --exit-on-error --single-transaction{$owners}{$clean} -U "\$pg_user" -d "\$db"
 elif ! is_text; then
   fail 'Unsupported PostgreSQL backup format. Use a pg_dump archive (custom or tar format) or an SQL file.'

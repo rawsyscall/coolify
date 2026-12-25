@@ -238,7 +238,7 @@ function restoreScriptResource(string $engine): object
 /**
  * @return array{exit: int, stdout: string, stderr: string, calls: list<array{name: string, args: string, header: string, stdin: string}>, dir: string, backup: string, leftovers: list<string>}
  */
-function restoreScriptRun(string $engine, string $contents, bool $dumpAll = false, bool $replaceExisting = false, bool $keepOwners = false, bool $restoreMysqlUsers = false, array $env = []): array
+function restoreScriptRun(string $engine, string $contents, bool $dumpAll = false, bool $replaceExisting = false, bool $keepOwners = false, bool $restoreMysqlUsers = false, array $env = [], ?string $postgresqlDatabase = null): array
 {
     $dir = restoreScriptTempDir();
 
@@ -265,6 +265,11 @@ if [ -n "\${STUB_FAIL_MATCH:-}" ]; then
     case "\$*" in *"\$STUB_FAIL_MATCH"*) exit 1 ;; esac
 fi
 case "\$*" in *"SELECT datname FROM pg_database"*) printf '%s\\n' "\${STUB_DATABASES:-}" ;; esac
+case "\$*" in *"-v db="*)
+    if [ "\${STUB_POSTGRES_TARGET_EXISTS:-1}" = 1 ] && [ "\$header" = SELEC ] && grep -qx "SELECT 1 FROM pg_database WHERE datname = :'db';" {$escapedStdin}/\$call; then
+        printf '1\\n'
+    fi ;;
+esac
 case "\$*" in *rolsuper*) printf '%s\\n' "\${STUB_ROLSUPER-t}" ;; esac
 case "\$*" in "bucket list "*) printf '%s\\tbucket\\n' "\${STUB_BUCKET_ID-0abc}" ;; esac
 exit 0
@@ -275,7 +280,7 @@ SH);
         $backup = $dir.'/backup file';
         file_put_contents($backup, $contents);
 
-        $script = (new DatabaseImportCommandBuilder)->buildRestoreCommand(restoreScriptResource($engine), $backup, $dumpAll, $replaceExisting, $keepOwners, restoreMysqlUsers: $restoreMysqlUsers);
+        $script = (new DatabaseImportCommandBuilder)->buildRestoreCommand(restoreScriptResource($engine), $backup, $dumpAll, $replaceExisting, $keepOwners, restoreMysqlUsers: $restoreMysqlUsers, postgresqlDatabase: $postgresqlDatabase);
 
         $environment = array_merge([
             'PATH' => $dir.'/bin'.PATH_SEPARATOR.(getenv('PATH') ?: '/usr/bin:/bin'),
@@ -540,6 +545,77 @@ test('restores single PostgreSQL archives with pg_restore and SQL with psql', fu
         ['psql', 'SELEC', ['-v ON_ERROR_STOP=1 -v db=app -v old=coolify_restore_old_', '-v new=coolify_restore_new_', '-U postgres -d template1']],
         ['dropdb', '', ['--maintenance-db=template1 -U postgres --if-exists coolify_restore_old_']],
     ]],
+]);
+
+test('restores a single PostgreSQL backup into the chosen database', function (string $fixture, bool $replaceExisting, array $expected): void {
+    $contents = restoreScriptFixture($fixture);
+    $target = '_Shop-2026$live';
+    $run = restoreScriptRun('postgresql', $contents, replaceExisting: $replaceExisting, postgresqlDatabase: $target);
+
+    $calls = array_map(fn (array $call): array => [
+        $call['name'],
+        preg_replace('/(coolify_restore_(?:old|new))_[0-9a-f]{32}/', '$1', $call['args']),
+        $call['stdin'] === $contents ? '<backup>' : $call['stdin'],
+    ], $run['calls']);
+
+    expect($run['exit'])->toBe(0, $run['stderr'])
+        ->and($calls)->toBe([
+            ['psql', '-U postgres -d template1 -Atc SELECT 1', ''],
+            ['psql', '-X -v ON_ERROR_STOP=1 -At -v db=_Shop-2026$live -U postgres -d template1', "SELECT 1 FROM pg_database WHERE datname = :'db';\n"],
+            ...$expected,
+        ]);
+})->with([
+    'archive' => ['pg-custom', true, [
+        ['pg_restore', '--exit-on-error --single-transaction --no-owner --no-acl --clean --if-exists -U postgres -d _Shop-2026$live', '<backup>'],
+    ]],
+    'SQL' => ['pg-sql', false, [
+        ['psql', '-v ON_ERROR_STOP=1 --single-transaction -U postgres -d _Shop-2026$live', '<backup>'],
+    ]],
+    'SQL replacing the database' => ['pg-sql', true, [
+        ['psql', '-v ON_ERROR_STOP=1 -At -v new=coolify_restore_new -v old=coolify_restore_old -U postgres -d template1', "SELECT 1 FROM pg_database WHERE datname IN (:'new', :'old');\n"],
+        ['createdb', '-U postgres coolify_restore_new', ''],
+        ['psql', '-v ON_ERROR_STOP=1 --single-transaction -U postgres -d coolify_restore_new', '<backup>'],
+        [
+            'psql',
+            '-v ON_ERROR_STOP=1 -v db=_Shop-2026$live -v old=coolify_restore_old -v new=coolify_restore_new -U postgres -d template1',
+            <<<'SQL'
+SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = :'db' AND pid <> pg_backend_pid();
+ALTER DATABASE :"db" RENAME TO :"old";
+ALTER DATABASE :"new" RENAME TO :"db";
+
+SQL,
+        ],
+        ['dropdb', '--maintenance-db=template1 -U postgres --if-exists coolify_restore_old', ''],
+    ]],
+]);
+
+test('uses the configured PostgreSQL database or the PostgreSQL user when the target is empty', function (string $configured, string $expected): void {
+    $contents = restoreScriptFixture('pg-sql');
+    $run = restoreScriptRun('postgresql', $contents, env: ['POSTGRES_DB' => $configured], postgresqlDatabase: '');
+
+    expect($run['exit'])->toBe(0, $run['stderr'])
+        ->and($run['calls'])->toBe([
+            ['name' => 'psql', 'args' => '-U postgres -d template1 -Atc SELECT 1', 'header' => '', 'stdin' => ''],
+            ['name' => 'psql', 'args' => "-v ON_ERROR_STOP=1 --single-transaction -U postgres -d {$expected}", 'header' => '-- Po', 'stdin' => $contents],
+        ]);
+})->with([
+    'configured database' => ['configured_app', 'configured_app'],
+    'user fallback' => ['', 'postgres'],
+]);
+
+test('stops a single PostgreSQL restore before changing anything if the chosen database does not exist', function (string $fixture, bool $replaceExisting): void {
+    $run = restoreScriptRun('postgresql', restoreScriptFixture($fixture), replaceExisting: $replaceExisting, env: ['STUB_POSTGRES_TARGET_EXISTS' => '0'], postgresqlDatabase: 'missing_app');
+
+    expect($run['exit'])->toBe(1)
+        ->and($run['stderr'])->toBe("The PostgreSQL target database \"missing_app\" does not exist. Nothing was changed.\n")
+        ->and($run['calls'])->toBe([
+            ['name' => 'psql', 'args' => '-U postgres -d template1 -Atc SELECT 1', 'header' => '', 'stdin' => ''],
+            ['name' => 'psql', 'args' => '-X -v ON_ERROR_STOP=1 -At -v db=missing_app -U postgres -d template1', 'header' => 'SELEC', 'stdin' => "SELECT 1 FROM pg_database WHERE datname = :'db';\n"],
+        ]);
+})->with([
+    'archive' => ['pg-custom', true],
+    'SQL' => ['pg-sql', false],
+    'SQL replacing the database' => ['pg-sql', true],
 ]);
 
 test('keeps PostgreSQL owners and privileges only when requested', function (string $fixture) {

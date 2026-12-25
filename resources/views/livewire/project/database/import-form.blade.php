@@ -143,6 +143,15 @@
                     @endif
                     @if (in_array($resourceDbType, ['standalone-postgresql', 'postgresql'], true) && ! $dumpAll)
                         <div class="max-w-sm">
+                            <x-forms.input name="postgresqlDatabase" label="Target database"
+                                wire:model.live.debounce.300ms="postgresqlDatabase"
+                                helper="Enter an existing database on this PostgreSQL server. Leave blank to restore into POSTGRES_DB, or into the database named after the PostgreSQL user if POSTGRES_DB is unset."
+                                canGate="update" :canResource="$this->resource" />
+                            @error('postgresqlDatabase')
+                                <span class="text-red-500 label-text-alt">{{ $message }}</span>
+                            @enderror
+                        </div>
+                        <div class="max-w-sm">
                             <x-forms.checkbox id="replaceExisting" live label="Replace objects that already exist"
                                 helper="Archive backups: drops matching tables, functions, types, and other PostgreSQL objects before restoring them. SQL backups: recreates the database before the restore."
                                 canGate="update" :canResource="$this->resource" />

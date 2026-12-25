@@ -171,6 +171,8 @@ class ImportForm extends Component
      */
     public ?string $sqliteDatabase = null;
 
+    public ?string $postgresqlDatabase = null;
+
     public string $restoreCommandText = '';
 
     public string $customLocation = '';
@@ -298,6 +300,27 @@ class ImportForm extends Component
         $this->refreshRestoreCommandText();
     }
 
+    public function updatedPostgresqlDatabase(): void
+    {
+        $this->resetValidation('postgresqlDatabase');
+        $this->refreshRestoreCommandText();
+    }
+
+    private function validatePostgresqlRestoreTarget(): ?string
+    {
+        if ($this->dumpAll || ! in_array($this->resourceDbType, ['standalone-postgresql', 'postgresql'], true)) {
+            return null;
+        }
+
+        $this->validateOnly('postgresqlDatabase', [
+            'postgresqlDatabase' => DatabaseImportCommandBuilder::POSTGRESQL_DATABASE_RULES,
+        ], [
+            'postgresqlDatabase.regex' => 'Use up to 63 letters, numbers, underscores, dollar signs, or hyphens. Start with a letter or underscore.',
+        ]);
+
+        return $this->postgresqlDatabase;
+    }
+
     /**
      * Preselects the SQLite file whose name matches the chosen backup, else the first file.
      */
@@ -319,7 +342,7 @@ class ImportForm extends Component
 
         try {
             $this->restoreCommandText = $this->resource && $commands->supports($this->resource)
-                ? $commands->buildRestoreCommand($this->resource, '<temp_backup_file>', $this->dumpAll, $this->replaceExisting, $this->keepOwners, $this->sqliteDatabase, $this->restoreMysqlUsers)
+                ? $commands->buildRestoreCommand($this->resource, '<temp_backup_file>', $this->dumpAll, $this->replaceExisting, $this->keepOwners, $this->sqliteDatabase, $this->restoreMysqlUsers, $this->postgresqlDatabase)
                 : '';
         } catch (\InvalidArgumentException) {
             $this->restoreCommandText = '';
@@ -615,6 +638,8 @@ class ImportForm extends Component
             return true;
         }
 
+        $postgresqlDatabase = $this->validatePostgresqlRestoreTarget();
+
         try {
             $this->importRunning = true;
             if ($this->fileSource !== 'upload') {
@@ -624,9 +649,9 @@ class ImportForm extends Component
                 $this->discardS3Upload();
             }
             $source = match ($this->fileSource) {
-                'upload' => new DatabaseImportSource('upload', dumpAll: $this->dumpAll, replaceExisting: $this->replaceExisting, keepOwners: $this->keepOwners, sqliteDatabase: $this->sqliteDatabase, restoreMysqlUsers: $this->restoreMysqlUsers),
-                's3-upload' => new DatabaseImportSource('s3-upload', uploadId: $this->s3UploadId, dumpAll: $this->dumpAll, replaceExisting: $this->replaceExisting, keepOwners: $this->keepOwners, sqliteDatabase: $this->sqliteDatabase, restoreMysqlUsers: $this->restoreMysqlUsers),
-                default => new DatabaseImportSource('server', path: $this->customLocation, dumpAll: $this->dumpAll, replaceExisting: $this->replaceExisting, keepOwners: $this->keepOwners, sqliteDatabase: $this->sqliteDatabase, restoreMysqlUsers: $this->restoreMysqlUsers),
+                'upload' => new DatabaseImportSource('upload', dumpAll: $this->dumpAll, replaceExisting: $this->replaceExisting, keepOwners: $this->keepOwners, sqliteDatabase: $this->sqliteDatabase, restoreMysqlUsers: $this->restoreMysqlUsers, postgresqlDatabase: $postgresqlDatabase),
+                's3-upload' => new DatabaseImportSource('s3-upload', uploadId: $this->s3UploadId, dumpAll: $this->dumpAll, replaceExisting: $this->replaceExisting, keepOwners: $this->keepOwners, sqliteDatabase: $this->sqliteDatabase, restoreMysqlUsers: $this->restoreMysqlUsers, postgresqlDatabase: $postgresqlDatabase),
+                default => new DatabaseImportSource('server', path: $this->customLocation, dumpAll: $this->dumpAll, replaceExisting: $this->replaceExisting, keepOwners: $this->keepOwners, sqliteDatabase: $this->sqliteDatabase, restoreMysqlUsers: $this->restoreMysqlUsers, postgresqlDatabase: $postgresqlDatabase),
             };
             $activity = StartDatabaseImport::run($this->resource, $source, (int) $this->resourceTeamId());
             if ($this->fileSource === 's3-upload') {
@@ -796,11 +821,13 @@ class ImportForm extends Component
             return true;
         }
 
+        $postgresqlDatabase = $this->validatePostgresqlRestoreTarget();
+
         try {
             $this->importRunning = true;
             $this->discardStagedUpload();
             $this->discardS3Upload();
-            $source = new DatabaseImportSource('s3', path: $this->s3Path, s3StorageUuid: (string) $this->s3StorageId, dumpAll: $this->dumpAll, replaceExisting: $this->replaceExisting, keepOwners: $this->keepOwners, sqliteDatabase: $this->sqliteDatabase, restoreMysqlUsers: $this->restoreMysqlUsers);
+            $source = new DatabaseImportSource('s3', path: $this->s3Path, s3StorageUuid: (string) $this->s3StorageId, dumpAll: $this->dumpAll, replaceExisting: $this->replaceExisting, keepOwners: $this->keepOwners, sqliteDatabase: $this->sqliteDatabase, restoreMysqlUsers: $this->restoreMysqlUsers, postgresqlDatabase: $postgresqlDatabase);
             $activity = StartDatabaseImport::run($this->resource, $source, (int) $this->resourceTeamId());
             $this->activityId = $activity->id;
             $this->dispatch('activityMonitor', $activity->id);
@@ -829,6 +856,6 @@ class ImportForm extends Component
 
     public function buildRestoreCommand(string $tmpPath): string
     {
-        return app(DatabaseImportCommandBuilder::class)->buildRestoreCommand($this->resource, $tmpPath, $this->dumpAll, $this->replaceExisting, $this->keepOwners, $this->sqliteDatabase, $this->restoreMysqlUsers);
+        return app(DatabaseImportCommandBuilder::class)->buildRestoreCommand($this->resource, $tmpPath, $this->dumpAll, $this->replaceExisting, $this->keepOwners, $this->sqliteDatabase, $this->restoreMysqlUsers, $this->postgresqlDatabase);
     }
 }

@@ -31148,6 +31148,9 @@
                                 "description": "SQLite: the database file to restore into. Must be one of the database files. Defaults to the file named in the backup file name, else the first file.",
                                 "type": "string",
                                 "example": "app.db"
+                            },
+                            "postgresql_database": {
+                                "$ref": "#\/components\/schemas\/DatabaseImportPostgresqlTarget"
                             }
                         },
                         "type": "object",
@@ -31195,6 +31198,9 @@
                                 "description": "SQLite: the database file to restore into. Must be one of the database files. Defaults to the file named in the backup file name, else the first file.",
                                 "type": "string",
                                 "example": "app.db"
+                            },
+                            "postgresql_database": {
+                                "$ref": "#\/components\/schemas\/DatabaseImportPostgresqlTarget"
                             }
                         },
                         "type": "object",
@@ -31239,12 +31245,25 @@
                                 "description": "SQLite: the database file to restore into. Must be one of the database files. Defaults to the file named in the backup file name, else the first file.",
                                 "type": "string",
                                 "example": "app.db"
+                            },
+                            "postgresql_database": {
+                                "$ref": "#\/components\/schemas\/DatabaseImportPostgresqlTarget"
                             }
                         },
                         "type": "object",
                         "additionalProperties": false
                     }
                 ]
+            },
+            "DatabaseImportPostgresqlTarget": {
+                "description": "An existing target for a single-database PostgreSQL backup. If omitted or empty, uses POSTGRES_DB, falling back to the database named after the PostgreSQL user.",
+                "type": [
+                    "string",
+                    "null"
+                ],
+                "pattern": "^(?:[A-Za-z_][A-Za-z0-9_$-]{0,62})?$",
+                "example": "app_db",
+                "maxLength": 63
             },
             "DatabaseImportStatus": {
                 "properties": {

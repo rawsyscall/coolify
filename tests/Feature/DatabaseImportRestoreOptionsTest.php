@@ -1,5 +1,6 @@
 <?php
 
+use App\Actions\CoolifyTask\RunRemoteProcess;
 use App\Actions\Database\StartDatabaseImport;
 use App\Livewire\Project\Database\ImportForm;
 use App\Models\Environment;
@@ -14,11 +15,14 @@ use App\Models\User;
 use App\Support\DatabaseImport\DatabaseImportException;
 use App\Support\DatabaseImport\DatabaseImportSource;
 use App\Support\RemoteProcessCommand;
+use Illuminate\Contracts\Process\ProcessResult;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Process\PendingProcess;
 use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 use Spatie\Activitylog\Models\Activity;
@@ -158,6 +162,77 @@ test('the import form strips owners by default and keeps them when the option is
     $form->set('customLocation', '/backups/backup.dump')->call('checkFile')->call('runImport');
 });
 
+function postgresRestoreScriptSent(Activity $activity): string
+{
+    $restore = null;
+    fakeRemoteProcesses([
+        '*base64 -d*' => function (PendingProcess $process) use (&$restore): ProcessResult {
+            preg_match("/^echo '([A-Za-z0-9+\\/=]+)' \\| (?:sudo )?base64 -d > '[^']+'$/m", remoteProcessScript($process), $matches);
+            $restore = isset($matches[1]) ? base64_decode($matches[1], true) : null;
+
+            return Process::result();
+        },
+    ]);
+    (new RunRemoteProcess(activity: $activity, ignore_errors: false))();
+
+    expect($restore)->toBeString();
+
+    return $restore;
+}
+
+test('the import form previews and sends the chosen PostgreSQL database on a non-root server', function (): void {
+    $this->server->update(['user' => 'deployer']);
+    fakeRemoteProcesses([
+        '*stat -c %s*' => Process::result('2048'),
+        '*od -An -tx1*' => Process::result(' 1f 8b 08 00 00 00'),
+    ]);
+    $name = '_Shop-2026$live';
+    $form = restoreOptionsForm($this->postgres)
+        ->set('postgresqlDatabase', $name)
+        ->set('customLocation', '/backups/backup.dump')
+        ->call('checkFile')
+        ->call('runImport')
+        ->assertHasNoErrors()
+        ->assertDispatched('activityMonitor');
+    $target = "db='{$name}'";
+
+    expect(explode("\n", $form->get('restoreCommandText')))->toContain($target)
+        ->and(explode("\n", postgresRestoreScriptSent(Activity::findOrFail($form->get('activityId')))))->toContain($target);
+});
+
+test('the import form rejects an invalid PostgreSQL target without sending a remote command', function (string $target): void {
+    fakeRemoteProcesses([]);
+    restoreOptionsForm($this->postgres)
+        ->set('customLocation', '/backups/backup.dump')
+        ->call('checkFile')
+        ->set('postgresqlDatabase', $target)
+        ->call('runImport')
+        ->assertHasErrors(['postgresqlDatabase']);
+
+    Process::assertNothingRan();
+    Queue::assertNothingPushed();
+})->with([
+    'shell separator' => ['app1; rm -rf /'],
+    'double quote' => ['a"b'],
+    'single quote' => ["a'b"],
+    'command substitution' => ['$(id)'],
+    'space inside the name' => ['my db'],
+    '64 characters' => [str_repeat('a', 64)],
+]);
+
+test('the import action rejects an invalid PostgreSQL target without sending a remote command', function (): void {
+    fakeRemoteProcesses([]);
+
+    expect(fn () => app(StartDatabaseImport::class)->handle(
+        $this->postgres,
+        new DatabaseImportSource('server', path: '/backups/backup.dump', postgresqlDatabase: 'my db'),
+        $this->team->id,
+    ))->toThrow(ValidationException::class);
+
+    Process::assertNothingRan();
+    Queue::assertNothingPushed();
+});
+
 test('passes the restore users option to the MariaDB all-databases restore script', function (bool $restoreMysqlUsers) {
     $script = importRestoreScript($this->mariadb, new DatabaseImportSource('server', path: '/backups/all.sql.gz', dumpAll: true, restoreMysqlUsers: $restoreMysqlUsers));
 
@@ -228,6 +303,42 @@ test('the API passes keep owners and the SQLite target to the import', function 
         ->postJson("/api/v1/databases/{$this->postgres->uuid}/imports", ['source' => 'server', 'path' => '/tmp/backup.dump', 'keep_owners' => 'yes'])
         ->assertUnprocessable()
         ->assertJsonValidationErrors('keep_owners');
+});
+
+test('the API sends the chosen PostgreSQL target for a single-database import', function (): void {
+    app('auth')->forgetGuards();
+    fakeRemoteProcesses([
+        '*stat -c %s*' => Process::result('2048'),
+        '*od -An -tx1*' => Process::result(' 1f 8b 08 00 00 00'),
+    ]);
+    $name = '_'.str_repeat('a', 62);
+    $response = $this->withToken($this->user->createToken('imports', ['*'])->plainTextToken)
+        ->postJson("/api/v1/databases/{$this->postgres->uuid}/imports", [
+            'source' => 'server',
+            'path' => '/backups/backup.dump',
+            'postgresql_database' => $name,
+        ])
+        ->assertAccepted()
+        ->assertJsonPath('status', 'queued');
+
+    expect(explode("\n", postgresRestoreScriptSent(Activity::findOrFail($response->json('id')))))->toContain("db='{$name}'");
+});
+
+test('the API rejects an invalid PostgreSQL target with a validation error and no remote command', function (): void {
+    app('auth')->forgetGuards();
+    fakeRemoteProcesses([]);
+
+    $this->withToken($this->user->createToken('imports', ['*'])->plainTextToken)
+        ->postJson("/api/v1/databases/{$this->postgres->uuid}/imports", [
+            'source' => 'server',
+            'path' => '/backups/backup.dump',
+            'postgresql_database' => 'my db',
+        ])
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors('postgresql_database');
+
+    Process::assertNothingRan();
+    Queue::assertNothingPushed();
 });
 
 test('the API passes the restore users option to the import', function () {

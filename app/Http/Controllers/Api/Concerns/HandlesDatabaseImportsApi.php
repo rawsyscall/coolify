@@ -6,6 +6,7 @@ use App\Actions\CoolifyTask\RunRemoteProcess;
 use App\Actions\Database\StartDatabaseImport;
 use App\Support\DatabaseBackupFileValidator;
 use App\Support\DatabaseImport\ChunkUploadHandler;
+use App\Support\DatabaseImport\DatabaseImportCommandBuilder;
 use App\Support\DatabaseImport\DatabaseImportException;
 use App\Support\DatabaseImport\DatabaseImportSource;
 use App\Support\DatabaseImport\UploadStorage;
@@ -121,7 +122,7 @@ trait HandlesDatabaseImportsApi
     {
         $this->authorize('update', $resource);
         $payload = $request->json()->all() ?: $request->request->all();
-        $allowed = ['source', 'upload_id', 's3_storage_uuid', 'path', 'dump_all', 'replace_existing', 'keep_owners', 'restore_mysql_users', 'sqlite_database'];
+        $allowed = ['source', 'upload_id', 's3_storage_uuid', 'path', 'dump_all', 'replace_existing', 'keep_owners', 'restore_mysql_users', 'sqlite_database', 'postgresql_database'];
         $validator = Validator::make($payload, [
             'source' => ['required', Rule::in(['upload', 's3', 'server'])],
             'upload_id' => ['required_if:source,upload', 'prohibited_unless:source,upload', 'uuid'],
@@ -132,6 +133,7 @@ trait HandlesDatabaseImportsApi
             'keep_owners' => ['sometimes', 'boolean'],
             'restore_mysql_users' => ['sometimes', 'boolean'],
             'sqlite_database' => ['sometimes', 'string', 'max:255'],
+            'postgresql_database' => DatabaseImportCommandBuilder::POSTGRESQL_DATABASE_RULES,
         ]);
         $extraFields = array_diff(array_keys($payload), $allowed);
         if ($validator->fails() || ! empty($extraFields)) {
@@ -147,7 +149,18 @@ trait HandlesDatabaseImportsApi
         }
 
         try {
-            $source = new DatabaseImportSource((string) $payload['source'], $payload['upload_id'] ?? null, $payload['path'] ?? null, $payload['s3_storage_uuid'] ?? null, (bool) ($payload['dump_all'] ?? false), (bool) ($payload['replace_existing'] ?? false), (bool) ($payload['keep_owners'] ?? false), isset($payload['sqlite_database']) ? (string) $payload['sqlite_database'] : null, (bool) ($payload['restore_mysql_users'] ?? false));
+            $source = new DatabaseImportSource(
+                type: (string) $payload['source'],
+                uploadId: $payload['upload_id'] ?? null,
+                path: $payload['path'] ?? null,
+                s3StorageUuid: $payload['s3_storage_uuid'] ?? null,
+                dumpAll: (bool) ($payload['dump_all'] ?? false),
+                replaceExisting: (bool) ($payload['replace_existing'] ?? false),
+                keepOwners: (bool) ($payload['keep_owners'] ?? false),
+                sqliteDatabase: $payload['sqlite_database'] ?? null,
+                restoreMysqlUsers: (bool) ($payload['restore_mysql_users'] ?? false),
+                postgresqlDatabase: $payload['postgresql_database'] ?? null,
+            );
             $activity = app(StartDatabaseImport::class)->handle($resource, $source, $teamId);
         } catch (DatabaseImportException $exception) {
             return response()->json(['message' => $exception->getMessage()], $exception->status);
