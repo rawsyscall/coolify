@@ -110,6 +110,8 @@ class PushServerUpdateJob implements ShouldBeEncrypted, ShouldQueue, Silenced
 
     public Collection $serviceContainerStatuses;
 
+    public Collection $previewContainerStatuses;
+
     public Collection $previewContainerRestartCounts;
 
     public Collection $serviceContainerRestartCounts;
@@ -147,6 +149,7 @@ class PushServerUpdateJob implements ShouldBeEncrypted, ShouldQueue, Silenced
         $this->applicationContainerStatuses = collect();
         $this->applicationContainerRestartCounts = collect();
         $this->serviceContainerStatuses = collect();
+        $this->previewContainerStatuses = collect();
         $this->previewContainerRestartCounts = collect();
         $this->serviceContainerRestartCounts = collect();
         $this->allApplicationIds = collect();
@@ -166,6 +169,7 @@ class PushServerUpdateJob implements ShouldBeEncrypted, ShouldQueue, Silenced
     {
         // Defensive initialization for Collection properties to handle queue deserialization edge cases
         $this->serviceContainerStatuses ??= collect();
+        $this->previewContainerStatuses ??= collect();
         $this->previewContainerRestartCounts ??= collect();
         $this->serviceContainerRestartCounts ??= collect();
         $this->applicationContainerStatuses ??= collect();
@@ -333,7 +337,14 @@ class PushServerUpdateJob implements ShouldBeEncrypted, ShouldQueue, Silenced
                         if ($this->allApplicationPreviewsIds->contains($previewKey)) {
                             $this->foundApplicationPreviewsIds->push($previewKey);
                         }
-                        $this->updateApplicationPreviewStatus($applicationId, $pullRequestId, $containerStatus);
+                        // Store container status for aggregation
+                        if (! $this->previewContainerStatuses->has($previewKey)) {
+                            $this->previewContainerStatuses->put($previewKey, collect());
+                        }
+                        $composeService = $labels->get('com.docker.compose.service');
+                        $this->previewContainerStatuses->get($previewKey)->put($composeService
+                            ? composeContainerStatusKey($composeService, $labels->get('com.docker.compose.container-number'))
+                            : $name, $containerStatus);
                         $restartCount = data_get($container, 'restart_count');
                         if (is_numeric($restartCount)) {
                             $this->previewContainerRestartCounts->push([
@@ -418,6 +429,7 @@ class PushServerUpdateJob implements ShouldBeEncrypted, ShouldQueue, Silenced
 
         // Aggregate multi-container application statuses
         $this->aggregateMultiContainerStatuses();
+        $this->aggregatePreviewContainerStatuses();
 
         // Aggregate multi-container service statuses
         $this->aggregateServiceContainerStatuses();
@@ -798,15 +810,19 @@ class PushServerUpdateJob implements ShouldBeEncrypted, ShouldQueue, Silenced
         }
     }
 
-    private function updateApplicationPreviewStatus(string $applicationId, string $pullRequestId, string $containerStatus)
+    private function aggregatePreviewContainerStatuses()
     {
-        $application = $this->previewsByKey->get($applicationId.':'.$pullRequestId);
-        if (! $application) {
-            return;
-        }
-        if ($application->status !== $containerStatus) {
-            $application->status = $containerStatus;
-            $application->save();
+        foreach ($this->previewContainerStatuses as $previewKey => $containerStatuses) {
+            $preview = $this->previewsByKey->get($previewKey);
+            if (! $preview) {
+                continue;
+            }
+            $application = $this->applicationsById->get((string) $preview->application_id);
+            $aggregatedStatus = (new ContainerStatusAggregator)->aggregateForCompose($containerStatuses, data_get($application, 'docker_compose_raw'));
+            if ($preview->status !== $aggregatedStatus) {
+                $preview->status = $aggregatedStatus;
+                $preview->save();
+            }
         }
     }
 

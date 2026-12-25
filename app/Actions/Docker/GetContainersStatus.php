@@ -133,6 +133,7 @@ class GetContainersStatus implements ShouldBeUnique
             ->concat($services->flatMap(fn ($service) => $service->databases)));
         $foundApplications = [];
         $foundApplicationPreviews = [];
+        $previewContainerStatuses = [];
         $foundDatabases = [];
         $foundServices = [];
 
@@ -171,12 +172,12 @@ class GetContainersStatus implements ShouldBeUnique
                         : null;
                     if ($preview) {
                         $foundApplicationPreviews[] = $preview->id;
-                        $statusFromDb = $preview->status;
-                        if ($statusFromDb !== $containerStatus) {
-                            $preview->update(['status' => $containerStatus]);
-                        } else {
-                            $preview->update(['last_online_at' => now()]);
-                        }
+                        // Store container status for aggregation
+                        $previewContainerStatuses[$preview->id] ??= ['preview' => $preview, 'statuses' => collect()];
+                        $composeService = data_get($labels, 'com.docker.compose.service');
+                        $previewContainerStatuses[$preview->id]['statuses']->put($composeService
+                            ? composeContainerStatusKey($composeService, data_get($labels, 'com.docker.compose.container-number'))
+                            : data_get($container, 'Name'), $containerStatus);
                         $key = $applicationId.':'.$pullRequestId;
                         $this->previewContainerRestartCounts ??= collect();
                         $this->previewContainerRestartCounts->push([
@@ -483,6 +484,15 @@ class GetContainersStatus implements ShouldBeUnique
                 StopDatabaseProxy::run($database);
             }
 
+        }
+
+        foreach ($previewContainerStatuses as ['preview' => $preview, 'statuses' => $containerStatuses]) {
+            $aggregatedStatus = (new ContainerStatusAggregator)->aggregateForCompose($containerStatuses, data_get($preview->application, 'docker_compose_raw'));
+            if ($preview->status !== $aggregatedStatus) {
+                $preview->update(['status' => $aggregatedStatus]);
+            } else {
+                $preview->update(['last_online_at' => now()]);
+            }
         }
 
         $this->trackPreviewRestartCounts($previews);
